@@ -1,0 +1,25 @@
+Waf: Entering directory `/home/pratick/ndnSIM/ns-3/build'
+Waf: Leaving directory `/home/pratick/ndnSIM/ns-3/build'
+Build commands will be stored in build/compile_commands.json
+'build' finished successfully (0.521s)
+
+Modules built:
+antenna                   aodv                      applications
+bridge                    buildings                 config-store
+core                      csma                      csma-layout
+dsdv                      dsr                       energy
+fd-net-device             flow-monitor              internet
+internet-apps             lr-wpan                   lte
+mesh                      mobility                  ndnSIM
+netanim                   network                   nix-vector-routing
+olsr                      point-to-point            point-to-point-layout
+propagation               sixlowpan                 spectrum
+stats                     tap-bridge                test (no Python)
+topology-read             traffic-control           uan
+virtual-net-device        visualizer                wave
+wifi                      wimax
+
+Modules not built (see ns-3 tutorial for explanation):
+brite                     click                     dpdk-net-device
+mpi                       openflow
+

@@ -1,0 +1,2144 @@
+diff --git a/model/ndn-net-device-transport.cpp b/model/ndn-net-device-transport.cpp
+index ffa7a1f..20f96b5 100644
+--- a/model/ndn-net-device-transport.cpp
++++ b/model/ndn-net-device-transport.cpp
+@@ -28,12 +28,44 @@
+ #include <ndn-cxx/data.hpp>
+ 
+ #include "ns3/queue.h"
++#include "ns3/data-rate.h"
++#include "ns3/wifi-net-device.h"
++#include "ns3/regular-wifi-mac.h"
++#include "ns3/wifi-mac-queue.h"
++#include "ns3/wifi-phy.h"
++#include "ns3/mac48-address.h"
++#include "ns3/string.h"
++
++#include <cmath>
++#include <exception>
++
++#include <ndn-cxx/lp/fields.hpp>
++#include <ndn-cxx/lp/packet.hpp>
++#include <ndn-cxx/lp/tags.hpp>
+ 
+ NS_LOG_COMPONENT_DEFINE("ndn.NetDeviceTransport");
+ 
+ namespace ns3 {
+ namespace ndn {
+ 
++NS_OBJECT_ENSURE_REGISTERED (NdnAdcNodeState);
++
++TypeId
++NdnAdcNodeState::GetTypeId ()
++{
++  static TypeId tid = TypeId ("ns3::ndn::NdnAdcNodeState")
++    .SetParent<Object> ()
++    .SetGroupName ("Ndn")
++    .AddConstructor<NdnAdcNodeState> ();
++  return tid;
++}
++
++NdnAdcNodeState::BandState&
++NdnAdcNodeState::GetBandState (uint32_t band)
++{
++  return m_bands[band];
++}
++
+ NetDeviceTransport::NetDeviceTransport(Ptr<Node> node,
+                                        const Ptr<NetDevice>& netDevice,
+                                        const std::string& localUri,
+@@ -43,26 +75,113 @@ NetDeviceTransport::NetDeviceTransport(Ptr<Node> node,
+                                        ::ndn::nfd::LinkType linkType)
+   : m_netDevice(netDevice)
+   , m_node(node)
++  , m_bancNextEligible(Seconds (0))
++  , m_bancLastDequeue(Seconds (0))
++  , m_bancBandwidth(DataRate ("9Mbps"))
++  , m_bancAllocatedRate(DataRate ("1bps"))
++  , m_bancAllocatedShare(DataRate ("1bps"))
++  , m_bancAverageDequeueRate(0.0)
++  , m_bancQueuedBytes(0)
++  , m_bancInitialDelta(0.1)
++  , m_bancNormalDelta(0.9)
++  , m_bancRampTime(Seconds (1))
++  , m_bancNeighborCount(1)
++  , m_bancReferenceDelay(MilliSeconds (1))
++  , m_bancIdleTimeout(Seconds (1))
++  , m_bancDelayRatio(1.0)
++  , m_bancMacAddress((static_cast<uint64_t>(node->GetId()) << 8) | netDevice->GetIfIndex())
++  , m_bancQueueLosses(0)
++  , m_bancQueueAttempts(0)
++  , m_wifiLossBaseline(0)
++  , m_bancFrequencyBand(0)
++  , m_bancNeighborExpiry(Seconds (1))
+ {
++  m_rng = CreateObject<UniformRandomVariable>();
++
++  DataRateValue deviceRate;
++  if (m_netDevice->GetAttributeFailSafe("DataRate", deviceRate)) {
++    m_bancBandwidth = deviceRate.Get();
++  }
++
++  Ptr<WifiNetDevice> wifiDevice = DynamicCast<WifiNetDevice> (m_netDevice);
++  if (wifiDevice != nullptr && wifiDevice->GetPhy () != nullptr) {
++    const uint16_t width = wifiDevice->GetPhy ()->GetChannelWidth ();
++    uint64_t maxRate = 0;
++    StringValue configuredDataMode;
++    Ptr<WifiRemoteStationManager> stationManager = wifiDevice->GetRemoteStationManager ();
++    if (stationManager != nullptr &&
++        stationManager->GetAttributeFailSafe ("DataMode", configuredDataMode)) {
++      maxRate = WifiMode (configuredDataMode.Get ()).GetDataRate (width, 800, 1);
++    }
++    else {
++      for (const auto& mode : wifiDevice->GetPhy ()->GetModeList ()) {
++        maxRate = std::max (maxRate, mode.GetDataRate (width, 800, 1));
++      }
++      for (const auto& mode : wifiDevice->GetPhy ()->GetMcsList ()) {
++        maxRate = std::max (maxRate, mode.GetDataRate (width, 800, 1));
++      }
++    }
++    if (maxRate > 0) {
++      // BANC's B_f is the channel capacity. For Wi-Fi, derive it from the
++      // configured PHY modes instead of silently using the point-to-point
++      // 9 Mbps fallback.
++      m_bancBandwidth = DataRate (maxRate);
++    }
++  }
++
++  if (Mac48Address::IsMatchingType(m_netDevice->GetAddress())) {
++    uint8_t buffer[6];
++    Mac48Address::ConvertFrom(m_netDevice->GetAddress()).CopyTo(buffer);
++    uint64_t addr = 0;
++    for (int i = 0; i < 6; ++i) {
++      addr = (addr << 8) | buffer[i];
++    }
++    m_bancMacAddress = addr;
++  }
++
++  m_bancFrequencyBand = getFrequencyBand ();
++  m_bancNodeState = m_node->GetObject<NdnAdcNodeState> ();
++  if (m_bancNodeState == nullptr) {
++    m_bancNodeState = CreateObject<NdnAdcNodeState> ();
++    m_node->AggregateObject (m_bancNodeState);
++  }
++  NdnAdcNodeState::BandState& bandState = m_bancNodeState->GetBandState (m_bancFrequencyBand);
++  if (bandState.windowStart == Seconds (0)) {
++    bandState.windowStart = Simulator::Now ();
++    bandState.windowDuration = MilliSeconds (m_rng->GetValue (10.0, 30.0));
++    bandState.lastActivity = Simulator::Now ();
++  }
++  bandState.bandwidthBps = std::max (bandState.bandwidthBps,
++                                    static_cast<double> (m_bancBandwidth.GetBitRate ())); 
++  bandState.activeMacs[m_bancMacAddress] = Simulator::Now () + m_bancNeighborExpiry;
++  m_bancNeighborCount = std::max<uint32_t> (1, bandState.activeMacs.size ());
++
++  m_bancAllocatedRate = DataRate (static_cast<uint64_t> (
++    bandState.delta * bandState.bandwidthBps / m_bancNeighborCount));
++  m_bancAllocatedShare = m_bancAllocatedRate;
++
++  if (wifiDevice != nullptr && wifiDevice->GetPhy () != nullptr) {
++    wifiDevice->GetPhy ()->TraceConnectWithoutContext (
++      "NdnAdcPhyRxDrop", MakeCallback (&NetDeviceTransport::onWifiPhyDrop, this));
++    wifiDevice->GetPhy ()->TraceConnectWithoutContext (
++      "NdnAdcPhyRxEnd", MakeCallback (&NetDeviceTransport::onWifiPhyEnd, this));
++  }
++
+   this->setLocalUri(FaceUri(localUri));
+   this->setRemoteUri(FaceUri(remoteUri));
+   this->setScope(scope);
+   this->setPersistency(persistency);
+   this->setLinkType(linkType);
+-  this->setMtu(m_netDevice->GetMtu()); // Use the MTU of the netDevice
++  this->setMtu(m_netDevice->GetMtu());
+ 
+-  // Get send queue capacity for congestion marking
+   PointerValue txQueueAttribute;
+   if (m_netDevice->GetAttributeFailSafe("TxQueue", txQueueAttribute)) {
+     Ptr<ns3::QueueBase> txQueue = txQueueAttribute.Get<ns3::QueueBase>();
+-    // must be put into bytes mode queue
+-
+     auto size = txQueue->GetMaxSize();
+     if (size.GetUnit() == BYTES) {
+       this->setSendQueueCapacity(size.GetValue());
+     }
+     else {
+-      // don't know the exact size in bytes, guessing based on "standard" packet size
+       this->setSendQueueCapacity(size.GetValue() * 1500);
+     }
+   }
+@@ -80,6 +199,14 @@ NetDeviceTransport::NetDeviceTransport(Ptr<Node> node,
+ NetDeviceTransport::~NetDeviceTransport()
+ {
+   NS_LOG_FUNCTION_NOARGS();
++  Ptr<WifiNetDevice> wifiDevice = DynamicCast<WifiNetDevice> (m_netDevice);
++  if (wifiDevice != nullptr && wifiDevice->GetPhy () != nullptr) {
++    wifiDevice->GetPhy ()->TraceDisconnectWithoutContext (
++      "NdnAdcPhyRxDrop", MakeCallback (&NetDeviceTransport::onWifiPhyDrop, this));
++    wifiDevice->GetPhy ()->TraceDisconnectWithoutContext (
++      "NdnAdcPhyRxEnd", MakeCallback (&NetDeviceTransport::onWifiPhyEnd, this));
++  }
++  m_bancSendEvent.Cancel();
+ }
+ 
+ ssize_t
+@@ -101,28 +228,394 @@ NetDeviceTransport::doClose()
+   NS_LOG_FUNCTION(this << "Closing transport for netDevice with URI"
+                   << this->getLocalUri());
+ 
+-  // set the state of the transport to "CLOSED"
+   this->setState(nfd::face::TransportState::CLOSED);
++  m_bancSendEvent.Cancel();
++  m_bancPackets.clear();
++  m_bancQueuedBytes = 0;
++}
++
++void
++NetDeviceTransport::cleanExpiredState()
++{
++  const Time now = Simulator::Now();
++  NdnAdcNodeState::BandState& state = m_bancNodeState->GetBandState (m_bancFrequencyBand);
++  for (auto it = state.activeMacs.begin (); it != state.activeMacs.end (); ) {
++    if (now > it->second) {
++      it = state.activeMacs.erase (it);
++    }
++    else {
++      ++it;
++    }
++  }
++  for (auto& ifEntry : state.interfaceMacTable) {
++    auto& neighborMap = ifEntry.second;
++    for (auto it = neighborMap.begin(); it != neighborMap.end(); ) {
++      if (now - it->second.latestTime > m_bancNeighborExpiry) {
++        it = neighborMap.erase(it);
++      }
++      else {
++        ++it;
++      }
++    }
++  }
++}
++
++uint32_t
++NetDeviceTransport::getFrequencyBand() const
++{
++  Ptr<WifiNetDevice> wifiDevice = DynamicCast<WifiNetDevice> (m_netDevice);
++  if (wifiDevice != nullptr && wifiDevice->GetPhy () != nullptr) {
++    const uint32_t phyBand = static_cast<uint32_t> (wifiDevice->GetPhy ()->GetPhyBand ());
++    const uint32_t channel = wifiDevice->GetPhy ()->GetChannelNumber ();
++    return (phyBand << 16) | (channel & 0xffffU);
++  }
++  // Point-to-point transports have no shared radio band; give each interface
++  // an isolated state bucket rather than accidentally sharing band zero.
++  return 0x80000000U | m_netDevice->GetIfIndex ();
++}
++
++void
++NetDeviceTransport::recordNodeActivity(uint32_t band, uint64_t mac)
++{
++  cleanExpiredState();
++  NdnAdcNodeState::BandState& state = m_bancNodeState->GetBandState (band);
++
++  // Equation (17): Condition to start delta increase
++  if (!state.deltaRamping && state.activeMacs.size () <= 1) {
++    state.deltaRamping = true;
++    state.rampStart = Simulator::Now();
++  }
++
++  state.activeMacs[mac] = Simulator::Now() + m_bancNeighborExpiry;
++  m_bancNeighborCount = std::max<uint32_t>(1, static_cast<uint32_t>(state.activeMacs.size()));
++}
++
++void
++NetDeviceTransport::updateThroughput(uint32_t bytes)
++{
++  NdnAdcNodeState::BandState& state = m_bancNodeState->GetBandState (m_bancFrequencyBand);
++  const Time now = Simulator::Now();
++
++  // Idle state detection (Section IV-D1)
++  if (now - state.lastActivity >= m_bancIdleTimeout) {
++    const Time elapsed = now - state.windowStart;
++    if (elapsed > NanoSeconds(0)) {
++      state.throughputBps = static_cast<double>(state.byteCount * 8) / elapsed.GetSeconds();
++    }
++    state.byteCount = 0;
++    state.delta = m_bancInitialDelta;
++    state.deltaRamping = false;
++    state.windowStart = now;
++    state.windowDuration = MilliSeconds(m_rng->GetValue(10.0, 30.0));
++  }
++
++  state.byteCount += bytes;
++
++  // Variable time window measurement [10ms, 30ms] (Equation 12)
++  if (now - state.windowStart >= state.windowDuration) {
++    const Time elapsed = now - state.windowStart;
++    if (elapsed > NanoSeconds(0)) {
++      state.throughputBps = static_cast<double>(state.byteCount * 8) / elapsed.GetSeconds();
++    }
++    state.byteCount = 0;
++    state.windowStart = now;
++    state.windowDuration = MilliSeconds(m_rng->GetValue(10.0, 30.0));
++  }
++
++  state.lastActivity = now;
+ }
+ 
+ void
+ NetDeviceTransport::doSend(const Block& packet)
+ {
+-  NS_LOG_FUNCTION(this << "Sending packet from netDevice with URI"
++  NS_LOG_FUNCTION(this << "Queueing packet on netDevice with URI"
+                   << this->getLocalUri());
+ 
+-  // convert NFD packet to NS3 packet
+-  BlockHeader header(packet);
++  m_bancPackets.push_back(packet);
++  m_bancQueuedBytes += packet.size();
++
++  updateThroughput(packet.size());
++
++  const uint32_t band = m_bancFrequencyBand;
++  recordNodeActivity(band, m_bancMacAddress);
++
++  if (!m_bancSendEvent.IsRunning()) {
++    m_bancSendEvent = Simulator::ScheduleNow(&NetDeviceTransport::runBancQueue, this);
++  }
++}
++
++void
++NetDeviceTransport::updateBancRate(uint32_t packetSize)
++{
++  const Time now = Simulator::Now();
++  if (m_bancLastDequeue != Seconds (0)) {
++    const Time elapsed = now - m_bancLastDequeue;
++    if (elapsed > NanoSeconds (0)) {
++      const double instantaneous = packetSize * 8.0 / elapsed.GetSeconds();
++      m_bancAverageDequeueRate = m_bancAverageDequeueRate == 0.0
++        ? instantaneous
++        : 0.8 * m_bancAverageDequeueRate + 0.2 * instantaneous;
++    }
++  }
++  m_bancLastDequeue = now;
++
++  NdnAdcNodeState::BandState& state = m_bancNodeState->GetBandState (m_bancFrequencyBand);
++
++  // Equation (17): Linear delta ramping from 0.1 to 0.9 over Tramp
++  if (state.deltaRamping) {
++    if (now - state.rampStart >= m_bancRampTime) {
++      state.delta = m_bancNormalDelta;
++      state.deltaRamping = false;
++    }
++    else {
++      const double progress = (now - state.rampStart).GetSeconds() / m_bancRampTime.GetSeconds();
++      state.delta = m_bancInitialDelta + (m_bancNormalDelta - m_bancInitialDelta) * progress;
++    }
++  }
++
++  cleanExpiredState();
++  m_bancNeighborCount = std::max<uint32_t> (1, static_cast<uint32_t> (state.activeMacs.size ())); 
+ 
++  const double bf = std::max (state.bandwidthBps, static_cast<double>(m_bancBandwidth.GetBitRate()));
++  state.bandwidthBps = bf;
++  const double nf = static_cast<double>(m_bancNeighborCount);
++
++  // Equation (10): Rallo = delta / Nf * Bf
++  const double rAllo = (state.delta / nf) * bf;
++  m_bancAllocatedShare = DataRate (static_cast<uint64_t> (std::max (1.0, rAllo)));
++
++  // Equation (11): Bava = (delta * Bf - Tpnow) / Nf
++  double bAva = (state.delta * bf - state.throughputBps) / nf;
++  if (bAva < 0.0 && state.delta < m_bancNormalDelta) {
++    bAva = 0.1 * bf; // 10% tolerance fallback
++  }
++
++  // Equation (13): rtp = (Rallo + Bava) / Rallo
++  const double rTp = (rAllo + bAva) / std::max(1.0, rAllo);
++
++  // Equation (15): min neighboring delay ratio from Table IV
++  const uint64_t ifKey = (static_cast<uint64_t> (m_netDevice->GetIfIndex ()) << 32) |
++                         m_bancFrequencyBand;
++  double rMinAvg = 1.5;
++  auto& neighborEntries = state.interfaceMacTable[ifKey];
++  if (!neighborEntries.empty()) {
++    for (const auto& entry : neighborEntries) {
++      rMinAvg = std::min(rMinAvg, entry.second.avgDelayRatio);
++    }
++  }
++  else {
++    rMinAvg = std::max(0.1, m_bancDelayRatio);
++  }
++
++  // Equation (14): Ri = Rallo * min(rtp, r_min_avg), capped at 1.5
++  const double multiplier = std::min(1.5, std::max(0.0, std::min(rTp, rMinAvg)));
++  const double ri = std::max(1.0, rAllo * multiplier);
++  m_bancAllocatedRate = DataRate(static_cast<uint64_t>(ri));
++
++  NS_LOG_INFO("BANC delta=" << state.delta
++              << " channel=" << m_bancFrequencyBand
++              << " Bf=" << bf
++              << " Nf=" << m_bancNeighborCount
++              << " Tpnow=" << state.throughputBps
++              << " Bava=" << bAva
++              << " rAllo=" << rAllo
++              << " Ri=" << ri
++              << " queueBytes=" << m_bancQueuedBytes
++              << " queueDelayMs=" << (std::abs (m_bancDelayRatio) > 0.0
++                    ? m_bancReferenceDelay.GetMilliSeconds () / std::abs (m_bancDelayRatio) : 0.0)
++              << " delayRatio=" << m_bancDelayRatio);
++}
++
++void
++NetDeviceTransport::updateWifiState()
++{
++  Ptr<WifiNetDevice> wifiDevice = DynamicCast<WifiNetDevice> (m_netDevice);
++  if (wifiDevice == nullptr) {
++    return;
++  }
++
++  Ptr<RegularWifiMac> wifiMac = DynamicCast<RegularWifiMac> (wifiDevice->GetMac ());
++  if (wifiMac == nullptr) {
++    return;
++  }
++
++  Ptr<WifiMacQueue> queue = wifiMac->GetTxopQueue (AC_BE);
++  if (queue != nullptr) {
++    const uint32_t band = m_bancFrequencyBand;
++    recordNodeActivity(band, m_bancMacAddress);
++
++    for (WifiMacQueue::ConstIterator it = queue->begin (); it != queue->end (); ++it) {
++      uint8_t buffer[6];
++      (*it)->GetHeader ().GetAddr1 ().CopyTo(buffer);
++      uint64_t destMac = 0;
++      for (int i = 0; i < 6; ++i) {
++        destMac = (destMac << 8) | buffer[i];
++      }
++      recordNodeActivity(band, destMac);
++    }
++
++    const double qDelay = queue->GetNdnAdcQueueDelay ().GetSeconds ();
++    const double queueDelayRatio = qDelay > 0.0 ? m_bancReferenceDelay.GetSeconds () / qDelay : 1.0;
++    m_bancDelayRatio = queueDelayRatio;
++  }
++}
++
++void
++NetDeviceTransport::onWifiPhyDrop(Ptr<const WifiPsdu> psdu, WifiPhyRxfailureReason reason)
++{
++  if (psdu != nullptr) {
++    const uint32_t band = m_bancFrequencyBand;
++    for (std::size_t index = 0; index < psdu->GetNMpdus (); ++index) {
++      uint8_t buffer[6];
++      psdu->GetHeader (index).GetAddr2 ().CopyTo(buffer);
++      uint64_t sourceMac = 0;
++      for (int i = 0; i < 6; ++i) {
++        sourceMac = (sourceMac << 8) | buffer[i];
++      }
++      recordNodeActivity(band, sourceMac);
++    }
++  }
++  ++m_bancQueueLosses;
++  // A PHY receive failure is a wireless-link loss, not a local MAC queue
++  // overflow. The paper explicitly separates these cases: only the local
++  // queue loss probability (Equation 7) may probabilistically mark outgoing
++  // packets as congested. A PHY failure is still recorded for diagnostics and
++  // for neighbor activity, but must not poison the local queue-delay signal.
++  NS_LOG_INFO ("WiFi PHY receive drop reason=" << reason
++               << " total wireless losses=" << m_bancQueueLosses);
++}
++
++void
++NetDeviceTransport::onWifiPhyEnd(Ptr<const WifiPsdu> psdu)
++{
++  if (psdu == nullptr) {
++    return;
++  }
++  const uint32_t band = m_bancFrequencyBand;
++  for (std::size_t index = 0; index < psdu->GetNMpdus (); ++index) {
++    uint8_t buffer[6];
++    psdu->GetHeader (index).GetAddr2 ().CopyTo(buffer);
++    uint64_t sourceMac = 0;
++    for (int i = 0; i < 6; ++i) {
++      sourceMac = (sourceMac << 8) | buffer[i];
++    }
++    recordNodeActivity(band, sourceMac);
++  }
++}
++
++void
++NetDeviceTransport::runBancQueue()
++{
++  m_bancSendEvent = EventId();
++  if (m_bancPackets.empty()) {
++    return;
++  }
++
++  const Time now = Simulator::Now();
++  if (now < m_bancNextEligible) {
++    m_bancSendEvent = Simulator::Schedule(m_bancNextEligible - now,
++                                          &NetDeviceTransport::runBancQueue, this);
++    return;
++  }
++
++  Block packet = m_bancPackets.front();
++  m_bancPackets.pop_front();
++  m_bancQueuedBytes -= packet.size();
++
++  updateWifiState();
++  updateBancRate(packet.size());
++
++  // Equation (8) & CSIS packet metadata
++  double carriedRatio = 5.0; // initial value 5 per Section IV-C(2)
++  bool isNegative = false;
++
++  if (packet.type() == ::ndn::lp::tlv::LpPacket) {
++    try {
++      ::ndn::lp::Packet lpPacket(packet);
++      if (lpPacket.has<::ndn::lp::NdnAdcDelayRatioField>()) {
++        const int64_t val = lpPacket.get<::ndn::lp::NdnAdcDelayRatioField>();
++        if (val < 0) {
++          isNegative = true;
++        }
++        carriedRatio = std::abs(val) / 1000.0;
++      }
++      else {
++        carriedRatio = m_bancDelayRatio;
++        if (m_bancDelayRatio < 0.0) {
++          isNegative = true;
++        }
++      }
++
++      // Equation (8): min of carried absolute value and local queue delay ratio
++      double updatedRatio = std::min(std::abs(carriedRatio), std::abs(m_bancDelayRatio));
++
++      // Rule (2): Probabilistic marking based on queue loss ratio pq (Equation 7)
++      Ptr<WifiNetDevice> wifiDevice = DynamicCast<WifiNetDevice>(m_netDevice);
++      if (wifiDevice != nullptr && wifiDevice->GetMac() != nullptr) {
++        Ptr<RegularWifiMac> wifiMac = DynamicCast<RegularWifiMac>(wifiDevice->GetMac());
++        if (wifiMac != nullptr) {
++          Ptr<WifiMacQueue> queue = wifiMac->GetTxopQueue(AC_BE);
++          if (queue != nullptr) {
++            const double pq = queue->GetNdnAdcLossRatio();
++            if (pq > 0.0 && m_rng->GetValue(0.0, 1.0) <= pq) {
++              isNegative = true;
++            }
++          }
++        }
++      }
++
++      if (isNegative) {
++        updatedRatio = -std::abs(updatedRatio);
++      }
++
++      lpPacket.set<::ndn::lp::NdnAdcMacAddressField>(m_bancMacAddress);
++      lpPacket.set<::ndn::lp::NdnAdcDelayRatioField>(
++        static_cast<int64_t>(std::llround(updatedRatio * 1000.0)));
++
++      if (updatedRatio < 1.0) {
++        const uint64_t mark = static_cast<uint64_t>(std::max(1.0,
++          std::min(1000.0, std::abs(updatedRatio) * 1000.0)));
++        lpPacket.set<::ndn::lp::CongestionMarkField>(mark);
++      }
++      packet = lpPacket.wireEncode();
++    }
++    catch (const std::exception& error) {
++      NS_LOG_WARN("Unable to update ndnADC CSIS metadata: " << error.what());
++    }
++  }
++
++  // Convert NFD packet to NS3 packet
++  BlockHeader header(packet);
+   Ptr<ns3::Packet> ns3Packet = Create<ns3::Packet>();
+   ns3Packet->AddHeader(header);
+ 
+-  // send the NS3 packet
+-  m_netDevice->Send(ns3Packet, m_netDevice->GetBroadcast(),
+-                    L3Protocol::ETHERNET_FRAME_TYPE);
++  // Send the NS3 packet
++  ++m_bancQueueAttempts;
++  const bool sent = m_netDevice->Send(ns3Packet, m_netDevice->GetBroadcast(),
++                                      L3Protocol::ETHERNET_FRAME_TYPE);
++  if (!sent) {
++    ++m_bancQueueLosses;
++    // Do not turn a single send failure directly into negative congestion
++    // feedback. Equation (7) estimates local queue loss probability and the
++    // packet is marked probabilistically above, as required by CSIS.
++    NS_LOG_WARN("BANC transport send failed; queue losses=" << m_bancQueueLosses
++                << "/" << m_bancQueueAttempts);
++  }
++
++  // Equation (16): Transmission gap interval tgap = Spacket * max(0, 1/Ri - 1/Bfi)
++  const double ri = std::max(1.0, static_cast<double>(m_bancAllocatedRate.GetBitRate()));
++  const double bfi = std::max(1.0, static_cast<double>(m_bancBandwidth.GetBitRate()));
++  const double sBits = static_cast<double>(packet.size() * 8);
++
++  double tGapSec = sBits * std::max(0.0, (1.0 / ri) - (1.0 / bfi));
++
++  m_bancNextEligible = now + Seconds(tGapSec);
++  if (!m_bancPackets.empty()) {
++    m_bancSendEvent = Simulator::Schedule(m_bancNextEligible - now,
++                                          &NetDeviceTransport::runBancQueue, this);
++  }
+ }
+ 
+-// callback
+ void
+ NetDeviceTransport::receiveFromNetDevice(Ptr<NetDevice> device,
+                                          Ptr<const ns3::Packet> p,
+@@ -132,11 +625,47 @@ NetDeviceTransport::receiveFromNetDevice(Ptr<NetDevice> device,
+ {
+   NS_LOG_FUNCTION(device << p << protocol << from << to << packetType);
+ 
+-  // Convert NS3 packet to NFD packet
+   Ptr<ns3::Packet> packet = p->Copy();
+-
+   BlockHeader header;
+   packet->RemoveHeader(header);
++  const Block& block = header.getBlock();
++
++  updateThroughput(p->GetSize());
++
++  const uint32_t band = m_bancFrequencyBand;
++
++  // Extract CSIS metadata from incoming packet
++  if (block.type() == ::ndn::lp::tlv::LpPacket) {
++    try {
++      ::ndn::lp::Packet lpPacket(block);
++      if (lpPacket.has<::ndn::lp::NdnAdcMacAddressField>()) {
++        const uint64_t neighborMac = lpPacket.get<::ndn::lp::NdnAdcMacAddressField>();
++        recordNodeActivity(band, neighborMac);
++
++        if (lpPacket.has<::ndn::lp::NdnAdcDelayRatioField>()) {
++          const int64_t rawRatio = lpPacket.get<::ndn::lp::NdnAdcDelayRatioField>();
++          const double insDelayRatio = std::abs(rawRatio) / 1000.0;
++
++          // Equation (9): Table IV update
++          const uint64_t ifKey = (static_cast<uint64_t> (m_netDevice->GetIfIndex ()) << 32) |
++                                 band;
++          auto& entry = m_bancNodeState->GetBandState (band).interfaceMacTable[ifKey][neighborMac];
++          if (entry.isFirstPacket) {
++            entry.avgDelayRatio = insDelayRatio;
++            entry.isFirstPacket = false;
++          }
++          else {
++            const double alpha = 0.8;
++            entry.avgDelayRatio = alpha * entry.avgDelayRatio + (1.0 - alpha) * insDelayRatio;
++          }
++          entry.latestTime = Simulator::Now();
++        }
++      }
++    }
++    catch (const std::exception& error) {
++      NS_LOG_WARN("Error parsing received CSIS metadata: " << error.what());
++    }
++  }
+ 
+   this->receive(std::move(header.getBlock()));
+ }
+@@ -147,5 +676,23 @@ NetDeviceTransport::GetNetDevice() const
+   return m_netDevice;
+ }
+ 
++DataRate
++NetDeviceTransport::GetBancAllocatedRate() const
++{
++  return m_bancAllocatedRate;
++}
++
++DataRate
++NetDeviceTransport::GetBancAllocatedShare() const
++{
++  return m_bancAllocatedShare;
++}
++
++DataRate
++NetDeviceTransport::GetBancBandwidth() const
++{
++  return m_bancBandwidth;
++}
++
+ } // namespace ndn
+ } // namespace ns3
+diff --git a/model/ndn-net-device-transport.hpp b/model/ndn-net-device-transport.hpp
+index d3c26ac..27b2ead 100644
+--- a/model/ndn-net-device-transport.hpp
++++ b/model/ndn-net-device-transport.hpp
+@@ -31,13 +31,63 @@
+ 
+ #include "ns3/point-to-point-net-device.h"
+ #include "ns3/channel.h"
++#include "ns3/wifi-phy.h"
++#include "ns3/wifi-psdu.h"
++#include "ns3/data-rate.h"
++#include "ns3/event-id.h"
++#include "ns3/random-variable-stream.h"
++
++#include <deque>
++#include <map>
+ 
+ namespace ns3 {
+ namespace ndn {
+ 
++/** Node-scoped CSIS/BANC state shared by every face on the same frequency band. */
++class NdnAdcNodeState : public Object
++{
++public:
++  struct NeighborEntry
++  {
++    double avgDelayRatio = 5.0;
++    Time latestTime = Seconds (0);
++    bool isFirstPacket = true;
++  };
++
++  struct BandState
++  {
++    std::map<uint64_t, Time> activeMacs;
++    std::map<uint64_t, std::map<uint64_t, NeighborEntry> > interfaceMacTable;
++    uint64_t byteCount = 0;
++    Time windowStart = Seconds (0);
++    Time windowDuration = MilliSeconds (20);
++    double throughputBps = 0.0;
++    double bandwidthBps = 0.0;
++    double delta = 0.1;
++    bool deltaRamping = false;
++    Time rampStart = Seconds (0);
++    Time lastActivity = Seconds (0);
++  };
++
++  static TypeId GetTypeId ();
++  BandState& GetBandState (uint32_t band);
++
++private:
++  std::map<uint32_t, BandState> m_bands;
++};
++
+ /**
+  * \ingroup ndn-face
+- * \brief ndnSIM-specific transport
++ * \brief ndnSIM transport implementing ndnADC Node Control (BANC) & CSIS
++ *
++ * Implements:
++ * - Table IV: Interface-Level MAC Table (Equation 9)
++ * - Table V: Frequency Band Table (active node count Nf)
++ * - Dynamic Bandwidth Constraint Factor delta ramp (Equation 17)
++ * - BANC Rate Allocation & Available Bandwidth (Equations 10-15)
++ * - Dynamic variable time window throughput measurement (Equation 12)
++ * - Inter-packet gap transmission pacing tgap (Equation 16)
++ * - CSIS packet metadata tagging & probabilistic negative marking (Equation 8)
+  */
+ class NetDeviceTransport : public nfd::face::Transport
+ {
+@@ -54,6 +104,15 @@ public:
+   Ptr<NetDevice>
+   GetNetDevice() const;
+ 
++  DataRate
++  GetBancAllocatedRate() const;
++
++  DataRate
++  GetBancAllocatedShare() const;
++
++  DataRate
++  GetBancBandwidth() const;
++
+   virtual ssize_t
+   getSendQueueLength() final;
+ 
+@@ -71,11 +130,67 @@ private:
+                        const Address& from, const Address& to,
+                        NetDevice::PacketType packetType);
+ 
+-  Ptr<NetDevice> m_netDevice; ///< \brief Smart pointer to NetDevice
++  void
++  runBancQueue();
++
++  void
++  updateBancRate(uint32_t packetSize);
++
++  void
++  updateWifiState();
++
++  void
++  onWifiPhyDrop(Ptr<const WifiPsdu> psdu, WifiPhyRxfailureReason reason);
++
++  void
++  onWifiPhyEnd(Ptr<const WifiPsdu> psdu);
++
++  void
++  updateThroughput(uint32_t bytes);
++
++  void
++  recordNodeActivity(uint32_t band, uint64_t mac);
++
++  void
++  cleanExpiredState();
++
++  uint32_t
++  getFrequencyBand() const;
++
++  Ptr<NetDevice> m_netDevice;
+   Ptr<Node> m_node;
++
++  std::deque<Block> m_bancPackets;
++  EventId m_bancSendEvent;
++  Time m_bancNextEligible;
++  Time m_bancLastDequeue;
++  DataRate m_bancBandwidth;
++  DataRate m_bancAllocatedRate;
++  DataRate m_bancAllocatedShare;
++  double m_bancAverageDequeueRate;
++  uint64_t m_bancQueuedBytes;
++
++  double m_bancInitialDelta;
++  double m_bancNormalDelta;
++  Time m_bancRampTime;
++
++  uint32_t m_bancNeighborCount;
++  Time m_bancReferenceDelay;
++  Time m_bancIdleTimeout;
++  double m_bancDelayRatio;
++  uint64_t m_bancMacAddress;
++  uint64_t m_bancQueueLosses;
++  uint64_t m_bancQueueAttempts;
++  uint64_t m_wifiLossBaseline;
++
++  Ptr<NdnAdcNodeState> m_bancNodeState;
++  uint32_t m_bancFrequencyBand;
++  Time m_bancNeighborExpiry;
++
++  Ptr<UniformRandomVariable> m_rng;
+ };
+ 
+ } // namespace ndn
+ } // namespace ns3
+ 
+-#endif // NDN_NULL_TRANSPORT_HPP
++#endif // NDN_NET_DEVICE_TRANSPORT_HPP
+diff --git a/wscript b/wscript
+index 1dbb9f4..8b0697b 100644
+--- a/wscript
++++ b/wscript
+@@ -128,7 +128,7 @@ def build(bld):
+         VERSION_MINOR=str(vminor),
+         VERSION_PATCH=str(vpatch))
+ 
+-    deps = ['core', 'network', 'point-to-point', 'topology-read', 'mobility', 'internet']
++    deps = ['core', 'network', 'point-to-point', 'topology-read', 'mobility', 'internet', 'wifi']
+     if 'ns3-visualizer' in bld.env['NS3_ENABLED_MODULES']:
+         deps.append('visualizer')
+ 
+diff --git a/apps/ndn-consumer-ndnadc.cpp b/apps/ndn-consumer-ndnadc.cpp
+new file mode 100644
+index 0000000..5a58716
+--- /dev/null
++++ b/apps/ndn-consumer-ndnadc.cpp
+@@ -0,0 +1,444 @@
++/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
++
++#include "ndn-consumer-ndnadc.hpp"
++
++#include "../model/ndn-l3-protocol.hpp"
++#include "../model/ndn-net-device-transport.hpp"
++#include <ndn-cxx/lp/tags.hpp>
++
++#include "ns3/double.h"
++#include "ns3/boolean.h"
++#include "ns3/log.h"
++#include "ns3/simulator.h"
++#include "ns3/uinteger.h"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++
++NS_LOG_COMPONENT_DEFINE ("ndn.ConsumerNdnAdc");
++
++namespace ns3 {
++namespace ndn {
++
++NS_OBJECT_ENSURE_REGISTERED (ConsumerNdnAdc);
++
++TypeId
++ConsumerNdnAdc::GetTypeId ()
++{
++  static TypeId tid =
++    TypeId ("ns3::ndn::ConsumerNdnAdc")
++      .SetGroupName ("Ndn")
++      .SetParent<Consumer> ()
++      .AddConstructor<ConsumerNdnAdc> ()
++      .AddAttribute ("InitialRate", "Initial Interest rate Rinit.",
++                     DataRateValue (DataRate ("1Mbps")),
++                     MakeDataRateAccessor (&ConsumerNdnAdc::SetInitialRate,
++                                           &ConsumerNdnAdc::GetInitialRate),
++                     MakeDataRateChecker ())
++      .AddAttribute ("BaseRate", "Baseline rate Rbase used by D2Con.",
++                     DataRateValue (DataRate ("1Mbps")),
++                     MakeDataRateAccessor (&ConsumerNdnAdc::m_baseRate),
++                     MakeDataRateChecker ())
++      .AddAttribute ("UpperRate", "Upper rate Rup used by D2Con.",
++                     DataRateValue (DataRate ("1Mbps")),
++                     MakeDataRateAccessor (&ConsumerNdnAdc::m_upperRate),
++                     MakeDataRateChecker ())
++      .AddAttribute ("MaxBandwidth", "Maximum detectable bandwidth Bmax.",
++                     DataRateValue (DataRate ("1Mbps")),
++                     MakeDataRateAccessor (&ConsumerNdnAdc::m_maxBandwidth),
++                     MakeDataRateChecker ())
++      .AddAttribute ("DataSize", "Estimated Data packet size in bytes.",
++                     UintegerValue (1200),
++                     MakeUintegerAccessor (&ConsumerNdnAdc::m_dataSize),
++                     MakeUintegerChecker<uint32_t> (1))
++      .AddAttribute ("Gamma", "D2Con conservatism factor gamma.",
++                     DoubleValue (0.15), MakeDoubleAccessor (&ConsumerNdnAdc::m_gamma),
++                     MakeDoubleChecker<double> (0.0))
++      .AddAttribute ("SoftWindowFactor", "Msoft multiplier for the soft window.",
++                     DoubleValue (1.5),
++                     MakeDoubleAccessor (&ConsumerNdnAdc::m_softWindowFactor),
++                     MakeDoubleChecker<double> (1.0))
++      .AddAttribute ("SoftWindowDecrease", "Dsoft multiplier when the soft window is exceeded.",
++                     DoubleValue (0.9),
++                     MakeDoubleAccessor (&ConsumerNdnAdc::m_softWindowDecrease),
++                     MakeDoubleChecker<double> (0.0, 1.0))
++      .AddAttribute ("Alpha", "EWMA weight used for RTT and rate feedback.",
++                     DoubleValue (0.8), MakeDoubleAccessor (&ConsumerNdnAdc::m_alpha),
++                     MakeDoubleChecker<double> (0.0, 1.0))
++      .AddAttribute ("UseCwndComparison",
++                     "Use the paper's modified cwnd comparison equations (28)-(29) instead of D2Con.",
++                     BooleanValue (false),
++                     MakeBooleanAccessor (&ConsumerNdnAdc::m_useCwndComparison),
++                     MakeBooleanChecker ())
++      .AddAttribute ("InitialCwnd", "Initial congestion window for the cwnd comparison.",
++                     DoubleValue (1.0), MakeDoubleAccessor (&ConsumerNdnAdc::m_cwnd),
++                     MakeDoubleChecker<double> (1.0))
++      .AddAttribute ("SlowStartThreshold", "Initial low threshold used by Equation (28).",
++                     DoubleValue (14.0),
++                     MakeDoubleAccessor (&ConsumerNdnAdc::m_slowStartThreshold),
++                     MakeDoubleChecker<double> (1.0))
++      .AddAttribute ("UseModifiedSircInitialization",
++                     "Use Equation (1) for a configurable Modified-SIRC initialization interval.",
++                     BooleanValue (false),
++                     MakeBooleanAccessor (&ConsumerNdnAdc::m_useModifiedSircInitialization),
++                     MakeBooleanChecker ())
++      .AddAttribute ("ModifiedSircRate", "Rsend used by Equation (1).",
++                     DataRateValue (DataRate ("1Mbps")),
++                     MakeDataRateAccessor (&ConsumerNdnAdc::m_modifiedSircRate),
++                     MakeDataRateChecker ())
++      .AddAttribute ("ModifiedSircInitSamples",
++                     "Number of Data packets before leaving the Equation (1) initialization phase.",
++                     UintegerValue (10),
++                     MakeUintegerAccessor (&ConsumerNdnAdc::m_modifiedSircInitSamples),
++                     MakeUintegerChecker<uint32_t> (1))
++      .AddAttribute ("DelayRatio", "Injected packet delay ratio rqd for experiments.",
++                     DoubleValue (1.0), MakeDoubleAccessor (&ConsumerNdnAdc::m_delayRatio),
++                     MakeDoubleChecker<double> ())
++      .AddAttribute ("UseInjectedDelayRatio",
++                     "Ignore packet-carried feedback and use DelayRatio for controlled equation experiments.",
++                     BooleanValue (false),
++                     MakeBooleanAccessor (&ConsumerNdnAdc::m_useInjectedDelayRatio),
++                     MakeBooleanChecker ())
++      .AddTraceSource ("CurrentRate", "Current Interest rate in bits per second.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_currentRate),
++                       "ns3::TracedValueCallback::Double")
++      .AddTraceSource ("DelayRatio", "Delay ratio used by D2Con.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_delayRatio),
++                       "ns3::TracedValueCallback::Double")
++      .AddTraceSource ("InFlight", "Current number of outstanding Interests.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_inFlightTrace),
++                       "ns3::TracedValueCallback::Uint32")
++      .AddTraceSource ("Cwnd", "Current window in the paper's comparison mode.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_cwnd),
++                       "ns3::TracedValueCallback::Double");
++
++  return tid;
++}
++
++ConsumerNdnAdc::ConsumerNdnAdc ()
++  : m_initialRate (DataRate ("1Mbps")),
++    m_baseRate (DataRate ("1Mbps")),
++    m_upperRate (DataRate ("1Mbps")),
++    m_maxBandwidth (DataRate ("1Mbps")),
++    m_dataSize (1200),
++    m_gamma (0.15),
++    m_softWindowFactor (1.5),
++    m_softWindowDecrease (0.9),
++    m_alpha (0.8),
++    m_useInjectedDelayRatio (false),
++    m_useCwndComparison (false),
++    m_cwnd (1.0),
++    m_slowStartThreshold (14.0),
++    m_useModifiedSircInitialization (false),
++    m_modifiedSircRate (DataRate ("1Mbps")),
++    m_modifiedSircInitSamples (10),
++    m_minRto (MilliSeconds (200)),
++    m_smoothedRtt (MilliSeconds (200)),
++    m_lastMultiplicativeDecrease (Seconds (0)),
++    m_inFlight (0),
++    m_receivedData (0),
++    m_avgDataSizeBytes (1200.0),
++    m_currentRate (1e6),
++    m_delayRatio (1.0),
++    m_inFlightTrace (0)
++{
++  m_seqMax = std::numeric_limits<uint32_t>::max ();
++
++  // Equations (2) & (3): Two-layer adaptive RTO algorithm.
++  // Constrain max backoff multiplier to 2 to avoid excessive RTO expansion in ad hoc networks.
++  if (m_rtt != nullptr) {
++    m_rtt->SetAttribute ("MaxMultiplier", UintegerValue (2));
++    m_rtt->SetAttribute ("MinRTO", TimeValue (MilliSeconds (200)));
++    m_rtt->SetAttribute ("MaxRTO", TimeValue (Seconds (200)));
++  }
++}
++
++ConsumerNdnAdc::~ConsumerNdnAdc ()
++{
++}
++
++void
++ConsumerNdnAdc::StartApplication ()
++{
++  Consumer::StartApplication ();
++  if (m_rtt != nullptr) {
++    m_rtt->SetAttribute ("MaxMultiplier", UintegerValue (2));
++    m_rtt->SetAttribute ("MinRTO", TimeValue (MilliSeconds (200)));
++    m_rtt->SetAttribute ("MaxRTO", TimeValue (Seconds (200)));
++  }
++  UpdateInterfaceRates ();
++}
++
++void
++ConsumerNdnAdc::SetInitialRate (const DataRate& rate)
++{
++  m_initialRate = rate;
++  if (m_baseRate.GetBitRate () == 0)
++    m_baseRate = rate;
++  if (m_upperRate.GetBitRate () == 0)
++    m_upperRate = rate;
++  m_currentRate = static_cast<double> (rate.GetBitRate ());
++}
++
++DataRate
++ConsumerNdnAdc::GetInitialRate () const
++{
++  return m_initialRate;
++}
++
++void
++ConsumerNdnAdc::UpdateInterfaceRates ()
++{
++  // Equations (18) and (19): derive the consumer's baseline and upper rate
++  // bounds from the BANC fair shares on its non-local NDN faces:
++  // Rbase = min_i (R_fj^allo), Rup = max_i (R_fj^allo), while Bmax is the
++  // largest detectable channel bandwidth among those interfaces.
++  // If no non-local interface or Rbase <= 0, Rbase = Rinit.
++  Ptr<Node> node = GetNode ();
++  if (node == nullptr) {
++    return;
++  }
++  Ptr<L3Protocol> l3 = node->GetObject<L3Protocol> ();
++  if (l3 == nullptr) {
++    return;
++  }
++
++  uint64_t minimum = std::numeric_limits<uint64_t>::max ();
++  uint64_t maximum = 0;
++  uint64_t maximumBandwidth = 0;
++  for (uint32_t index = 0; index < node->GetNDevices (); ++index) {
++    shared_ptr<Face> face = l3->getFaceByNetDevice (node->GetDevice (index));
++    if (face == nullptr) {
++      continue;
++    }
++    NetDeviceTransport* transport = dynamic_cast<NetDeviceTransport*> (face->getTransport ());
++    if (transport == nullptr) {
++      continue;
++    }
++    maximumBandwidth = std::max (maximumBandwidth, transport->GetBancBandwidth ().GetBitRate ());
++    const uint64_t rate = transport->GetBancAllocatedShare ().GetBitRate ();
++    if (rate == 0) {
++      continue;
++    }
++    minimum = std::min (minimum, rate);
++    maximum = std::max (maximum, rate);
++  }
++
++  if (maximum > 0 && minimum != std::numeric_limits<uint64_t>::max ()) {
++    m_baseRate = DataRate (minimum);
++    m_upperRate = DataRate (maximum);
++  }
++  else {
++    m_baseRate = m_initialRate;
++    m_upperRate = m_initialRate;
++  }
++  if (maximumBandwidth > 0) {
++    m_maxBandwidth = DataRate (maximumBandwidth);
++  }
++}
++
++void
++ConsumerNdnAdc::UpdateComparisonWindow (double delayRatio)
++{
++  const double magnitude = std::abs (delayRatio);
++  if (magnitude >= 1.0) {
++    // Equation (28): slow-start addition below low, otherwise additive
++    // increase divided by the current window.
++    if (m_cwnd < m_slowStartThreshold) {
++      m_cwnd += magnitude;
++    }
++    else {
++      m_cwnd += magnitude / m_cwnd;
++    }
++  }
++  else if (magnitude > 0.0) {
++    // Equation (29): additive decrease with a one-Interest floor.
++    m_cwnd = std::max (1.0, static_cast<double> (m_cwnd) -
++                              (1.0 - magnitude) / static_cast<double> (m_cwnd));
++  }
++}
++
++void
++ConsumerNdnAdc::UpdateRate (double delayRatio, Time rtt)
++{
++  m_delayRatio = delayRatio;
++
++  // Equation (21): update smoothed RTT for samples < RTOmin
++  if (rtt < m_minRto) {
++    m_smoothedRtt = m_alpha * m_smoothedRtt + (1.0 - m_alpha) * rtt;
++  }
++
++  double currentRate = static_cast<double> (m_currentRate);
++  const double inFlight = static_cast<double> (m_inFlight);
++  const double base = static_cast<double> (m_baseRate.GetBitRate ());
++
++  if (delayRatio < 0.0) {
++    // Equation (20): Multiplicative decrease on negative feedback (rd < 0).
++    // Triggered at most once per smoothed RTT to avoid overreacting.
++    const Time now = Simulator::Now ();
++    if (m_lastMultiplicativeDecrease == Seconds (0) ||
++        now - m_lastMultiplicativeDecrease >= m_smoothedRtt) {
++      currentRate *= m_alpha;
++      m_lastMultiplicativeDecrease = now;
++    }
++  }
++  else if (delayRatio >= 1.0) {
++    // Equation (22): Additive increase when network conditions are favourable (rd >= 1).
++    double rInc = 0.0;
++    if (m_inFlight > 0) {
++      rInc = base * (delayRatio - 1.0) / inFlight;
++    }
++    else {
++      rInc = base * (delayRatio - 1.0) * m_gamma;
++    }
++    currentRate += rInc;
++  }
++  else {
++    // Equation (23): Additive decrease upon detecting congestion (0 <= rd < 1).
++    double rDec = 0.0;
++    if (m_inFlight > 0) {
++      rDec = base * (1.0 - delayRatio) * m_gamma / inFlight;
++    }
++    else {
++      rDec = base * (1.0 - delayRatio) * (m_gamma * m_gamma);
++    }
++    currentRate -= rDec;
++  }
++
++  // Equations (24) and (25): Soft window algorithm.
++  // Wsoft = (Bmax * RTTsmt) / Savg_data (in bits).
++  const double sDataBits = std::max (8.0, m_avgDataSizeBytes * 8.0);
++  const double wSoft = (static_cast<double> (m_maxBandwidth.GetBitRate ()) *
++                        m_smoothedRtt.GetSeconds ()) / sDataBits;
++  const double softThreshold = m_softWindowFactor * wSoft;
++  if (static_cast<double> (m_inFlight) > softThreshold) {
++    currentRate *= m_softWindowDecrease;
++  }
++
++  // Rate bounds: [0.1 * Rbase, 3 * Rup]
++  const double lower = 0.1 * base;
++  const double upper = std::max (lower, 3.0 * static_cast<double> (m_upperRate.GetBitRate ()));
++  currentRate = std::max (lower, std::min (upper, currentRate));
++  m_currentRate = currentRate;
++
++  NS_LOG_DEBUG ("D2Con delay ratio=" << delayRatio << " in-flight=" << m_inFlight
++                                     << " rate=" << m_currentRate << " bps");
++}
++
++void
++ConsumerNdnAdc::ScheduleNextPacket ()
++{
++  if (m_sendEvent.IsRunning ()) {
++    Simulator::Remove (m_sendEvent);
++  }
++
++  if (m_useCwndComparison) {
++    if (static_cast<double> (m_inFlight) < m_cwnd) {
++      m_sendEvent = Simulator::ScheduleNow (&Consumer::SendPacket, this);
++    }
++    return;
++  }
++
++  const double rate = m_currentRate;
++  const double sDataBits = std::max (8.0, m_avgDataSizeBytes * 8.0);
++
++  // Equation (26): twait = Savg_data * 10^9 / Rcurrent + 1 ns (if Rcurrent > 0), else 10^9 ns.
++  int64_t waitNs = 1000000000LL;
++  if (m_useModifiedSircInitialization &&
++      m_receivedData < m_modifiedSircInitSamples &&
++      m_modifiedSircRate.GetBitRate () > 0) {
++    // Equation (1): Modified-SIRC's fixed-rate initialization interval.
++    waitNs = static_cast<int64_t> (std::llround (
++      (sDataBits * 1e9) / m_modifiedSircRate.GetBitRate ())) + 1;
++  }
++  else if (rate > 0.0) {
++    waitNs = static_cast<int64_t> (std::llround ((sDataBits * 1e9) / rate)) + 1;
++  }
++
++  m_sendEvent = Simulator::Schedule (NanoSeconds (std::max<int64_t> (1LL, waitNs)),
++                                     &Consumer::SendPacket, this);
++}
++
++void
++ConsumerNdnAdc::WillSendOutInterest (uint32_t sequenceNumber)
++{
++  ++m_inFlight;
++  m_inFlightTrace = m_inFlight;
++  Consumer::WillSendOutInterest (sequenceNumber);
++}
++
++void
++ConsumerNdnAdc::OnData (shared_ptr<const Data> data)
++{
++  const uint32_t sequenceNumber = data->getName ().at (-1).toSequenceNumber ();
++  Time rtt = m_minRto;
++  SeqTimeoutsContainer::iterator entry = m_seqTimeouts.find (sequenceNumber);
++  if (entry != m_seqTimeouts.end ()) {
++    rtt = Simulator::Now () - entry->time;
++  }
++
++  Consumer::OnData (data);
++
++  if (m_inFlight > 0) {
++    --m_inFlight;
++  }
++  m_inFlightTrace = m_inFlight;
++
++  // Track weighted average Data packet size Savg_data
++  const double dataBytes = data->wireEncode ().size () > 0
++                             ? static_cast<double> (data->wireEncode ().size ())
++                             : static_cast<double> (m_dataSize);
++  m_avgDataSizeBytes = m_alpha * m_avgDataSizeBytes + (1.0 - m_alpha) * dataBytes;
++
++  // Dynamic Rbase/Rup update frequency:
++  // First 10 Data packets: updated after each reception.
++  // Subsequently: updated once every 50 packets.
++  ++m_receivedData;
++  if (m_receivedData <= 10 || (m_receivedData % 50 == 0)) {
++    UpdateInterfaceRates ();
++  }
++
++  // Extract delay ratio from CSIS NDNLP tag if present,
++  // or fall back to LP congestion mark or manual attribute.
++  double delayRatio = static_cast<double> (m_delayRatio);
++  if (!m_useInjectedDelayRatio) {
++    auto delayTag = data->getTag<lp::NdnAdcDelayRatioTag> ();
++    if (delayTag != nullptr) {
++      delayRatio = static_cast<double> (*delayTag) / 1000.0;
++    }
++    else if (data->getCongestionMark () > 0) {
++      delayRatio = -std::min (1.0, data->getCongestionMark () / 1000.0);
++    }
++  }
++
++  if (m_useCwndComparison) {
++    m_delayRatio = delayRatio;
++    UpdateComparisonWindow (delayRatio);
++    ScheduleNextPacket ();
++    return;
++  }
++
++  UpdateRate (delayRatio, rtt);
++  ScheduleNextPacket ();
++}
++
++void
++ConsumerNdnAdc::OnTimeout (uint32_t sequenceNumber)
++{
++  if (m_inFlight > 0) {
++    --m_inFlight;
++  }
++  m_inFlightTrace = m_inFlight;
++
++  if (m_useCwndComparison) {
++    m_delayRatio = -1.0;
++  }
++  else {
++    UpdateRate (-1.0, m_minRto);
++  }
++  Consumer::OnTimeout (sequenceNumber);
++}
++
++} // namespace ndn
++} // namespace ns3
+diff --git a/apps/ndn-consumer-ndnadc.hpp b/apps/ndn-consumer-ndnadc.hpp
+new file mode 100644
+index 0000000..37be3ad
+--- /dev/null
++++ b/apps/ndn-consumer-ndnadc.hpp
+@@ -0,0 +1,78 @@
++/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
++
++#ifndef NDN_CONSUMER_NDNADC_H
++#define NDN_CONSUMER_NDNADC_H
++
++#include "ndn-consumer.hpp"
++#include "ns3/data-rate.h"
++#include "ns3/traced-value.h"
++
++namespace ns3 {
++namespace ndn {
++
++/**
++ * Consumer-side D2Con implementation from ndnADC:
++ * "A Congestion Control Protocol for NDN-Based Ad Hoc Networks"
++ *
++ * Implements:
++ * - Two-layer adaptive RTO algorithm (Equations 2-3)
++ * - Dynamic Rbase and Rup discovery (Equations 18-19)
++ * - AIADMD rate adjustment (Equations 20-23)
++ * - Soft-window BDP constraint (Equations 24-25)
++ * - Interest interval pacing twait (Equation 26)
++ */
++class ConsumerNdnAdc : public Consumer
++{
++public:
++  static TypeId GetTypeId ();
++
++  ConsumerNdnAdc ();
++  ~ConsumerNdnAdc () override;
++
++  void StartApplication () override;
++  void OnData (shared_ptr<const Data> data) override;
++  void OnTimeout (uint32_t sequenceNumber) override;
++  void WillSendOutInterest (uint32_t sequenceNumber) override;
++
++protected:
++  void ScheduleNextPacket () override;
++
++private:
++  void SetInitialRate (const DataRate& rate);
++  DataRate GetInitialRate () const;
++  void UpdateRate (double delayRatio, Time rtt);
++  void UpdateInterfaceRates ();
++  void UpdateComparisonWindow (double delayRatio);
++
++  DataRate m_initialRate;
++  DataRate m_baseRate;
++  DataRate m_upperRate;
++  DataRate m_maxBandwidth;
++  uint32_t m_dataSize;
++  double m_gamma;
++  double m_softWindowFactor;
++  double m_softWindowDecrease;
++  double m_alpha;
++  bool m_useInjectedDelayRatio;
++  bool m_useCwndComparison;
++  TracedValue<double> m_cwnd;
++  double m_slowStartThreshold;
++  bool m_useModifiedSircInitialization;
++  DataRate m_modifiedSircRate;
++  uint32_t m_modifiedSircInitSamples;
++  Time m_minRto;
++  Time m_smoothedRtt;
++  Time m_lastMultiplicativeDecrease;
++  uint32_t m_inFlight;
++  uint32_t m_receivedData;
++  double m_avgDataSizeBytes;
++
++  TracedValue<double> m_currentRate;
++  TracedValue<double> m_delayRatio;
++  TracedValue<uint32_t> m_inFlightTrace;
++};
++
++} // namespace ndn
++} // namespace ns3
++
++#endif // NDN_CONSUMER_NDNADC_H
+diff --git a/examples/ndn-ndnadc-multi-node.cpp b/examples/ndn-ndnadc-multi-node.cpp
+new file mode 100644
+index 0000000..926f164
+--- /dev/null
++++ b/examples/ndn-ndnadc-multi-node.cpp
+@@ -0,0 +1,275 @@
++/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
++/**
++ * Multi-node mobile topology experiment from:
++ * "A Congestion Control Protocol for NDN-Based Ad Hoc Networks" (IEEE TMC 2026)
++ * Section VI-A & Figure 8 & Table VII & Equation (27) & Figure 9.
++ *
++ * 40 mobile nodes:
++ *   5 Consumers: C1(23), C2(34), C3(26), C4(12), C5(22)
++ *   5 Producers: P1(9), P2(0), P3(38), P4(29), P5(27)
++ *   30 Routers
++ */
++
++#include "ns3/core-module.h"
++#include "ns3/network-module.h"
++#include "ns3/wifi-module.h"
++#include "ns3/mobility-module.h"
++#include "ns3/ndnSIM-module.h"
++#include "ns3/ndnSIM/apps/ndn-app.hpp"
++
++#include <vector>
++#include <numeric>
++#include <cmath>
++#include <iomanip>
++#include <map>
++
++namespace ns3 {
++
++struct ConsumerNodeStats
++{
++  uint32_t dataCount = 0;
++  uint64_t totalBytes = 0;
++  std::vector<double> fullDelays;
++  std::vector<double> lastDelays;
++  std::vector<uint32_t> txCounts;
++  Time startTime = Seconds (0);
++  Time stopTime = Seconds (10);
++};
++
++static std::map<uint32_t, ConsumerNodeStats> g_multiStats;
++
++static void
++OnFirstDelay (uint32_t cId, Ptr<ndn::App> app, uint32_t seq, Time delay, uint32_t retxCount, int32_t hopCount)
++{
++  ConsumerNodeStats& s = g_multiStats[cId];
++  s.dataCount++;
++  s.totalBytes += 1200;
++  s.fullDelays.push_back (delay.GetSeconds ());
++  s.txCounts.push_back (retxCount + 1);
++}
++
++static void
++OnLastDelay (uint32_t cId, Ptr<ndn::App> app, uint32_t seq, Time delay, int32_t hopCount)
++{
++  ConsumerNodeStats& s = g_multiStats[cId];
++  s.lastDelays.push_back (delay.GetSeconds ());
++}
++
++static double
++CalcMean (const std::vector<double>& v)
++{
++  if (v.empty ()) return 0.0;
++  double sum = std::accumulate (v.begin (), v.end (), 0.0);
++  return sum / v.size ();
++}
++
++static double
++CalcStdDev (const std::vector<double>& v, double mean)
++{
++  if (v.size () <= 1) return 0.0;
++  double sqSum = 0.0;
++  for (double val : v) {
++    sqSum += (val - mean) * (val - mean);
++  }
++  return std::sqrt (sqSum / (v.size () - 1));
++}
++
++int
++main (int argc, char* argv[])
++{
++  std::string scheme = "ndnADC";
++  CommandLine cmd;
++  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, CBR)", scheme);
++  cmd.Parse (argc, argv);
++
++  Config::SetDefault ("ns3::WifiRemoteStationManager::RtsCtsThreshold", UintegerValue (200));
++  Config::SetDefault ("ns3::WifiRemoteStationManager::FragmentationThreshold", UintegerValue (2200));
++  Config::SetDefault ("ns3::WifiMacQueue::MaxSize", QueueSizeValue (QueueSize ("500p")));
++
++  NodeContainer nodes;
++  nodes.Create (40);
++
++  WifiHelper wifi;
++  wifi.SetStandard (WIFI_STANDARD_80211a);
++  wifi.SetRemoteStationManager ("ns3::ConstantRateWifiManager",
++                                "DataMode", StringValue ("OfdmRate9Mbps"),
++                                "ControlMode", StringValue ("OfdmRate9Mbps"));
++
++  YansWifiChannelHelper channel;
++  channel.SetPropagationDelay ("ns3::ConstantSpeedPropagationDelayModel");
++  channel.AddPropagationLoss ("ns3::ThreeLogDistancePropagationLossModel");
++  channel.AddPropagationLoss ("ns3::NakagamiPropagationLossModel");
++
++  YansWifiPhyHelper phy;
++  phy.SetChannel (channel.Create ());
++  phy.Set ("TxPowerStart", DoubleValue (10.0));
++  phy.Set ("TxPowerEnd", DoubleValue (10.0));
++
++  WifiMacHelper mac;
++  mac.SetType ("ns3::AdhocWifiMac");
++
++  NetDeviceContainer devices = wifi.Install (phy, mac, nodes);
++
++  // Table VII Node Coordinates
++  const Vector coords[40] = {
++    Vector (57.0, 42.0, 0.0), Vector (52.0, 75.0, 0.0), Vector (84.0, 52.0, 0.0), Vector (41.0, 2.0, 0.0),
++    Vector (98.0, 32.0, 0.0), Vector (12.0, 38.0, 0.0), Vector (17.0, 99.0, 0.0), Vector (26.0, 10.0, 0.0),
++    Vector (11.0, 90.0, 0.0), Vector (33.0, 68.0, 0.0), Vector (77.0, 17.0, 0.0), Vector (97.0, 71.0, 0.0),
++    Vector (59.0, 21.0, 0.0), Vector (65.0, 79.0, 0.0), Vector (71.0, 77.0, 0.0), Vector (22.0, 67.0, 0.0),
++    Vector (51.0, 37.0, 0.0), Vector (72.0, 83.0, 0.0), Vector (93.0, 74.0, 0.0), Vector (89.0, 57.0, 0.0),
++    Vector (64.0, 18.0, 0.0), Vector (53.0, 0.0, 0.0),  Vector (43.0, 98.0, 0.0), Vector (23.0, 1.0, 0.0),
++    Vector (46.0, 46.0, 0.0), Vector (99.0, 69.0, 0.0), Vector (95.0, 56.0, 0.0), Vector (42.0, 20.0, 0.0),
++    Vector (74.0, 4.0, 0.0),  Vector (79.0, 16.0, 0.0), Vector (13.0, 88.0, 0.0), Vector (81.0, 64.0, 0.0),
++    Vector (67.0, 78.0, 0.0), Vector (91.0, 89.0, 0.0), Vector (86.0, 47.0, 0.0), Vector (6.0, 84.0, 0.0),
++    Vector (47.0, 36.0, 0.0), Vector (73.0, 41.0, 0.0), Vector (90.0, 63.0, 0.0), Vector (80.0, 50.0, 0.0)
++  };
++
++  const double speedTable[8] = {1.5, 1.0, 0.5, 4.0, 2.0, 3.5, 5.0, 2.5};
++
++  MobilityHelper mobility;
++  mobility.SetMobilityModel ("ns3::ConstantVelocityMobilityModel");
++  mobility.Install (nodes);
++
++  for (uint32_t i = 0; i < 40; ++i) {
++    Ptr<ConstantVelocityMobilityModel> cv = nodes.Get (i)->GetObject<ConstantVelocityMobilityModel> ();
++    cv->SetPosition (coords[i]);
++
++    double speed = speedTable[i % 8];
++    // Equation (27): Aidn = 2 * pi * idn / 40
++    double angle = 2.0 * M_PI * static_cast<double> (i) / 40.0;
++    cv->SetVelocity (Vector (speed * std::cos (angle), speed * std::sin (angle), 0.0));
++  }
++
++  ndn::StackHelper ndnHelper;
++  ndnHelper.setCsSize (10000);
++  ndnHelper.SetDefaultRoutes (true);
++  ndnHelper.Install (nodes);
++
++  ndn::StrategyChoiceHelper::InstallAll ("/", "/localhost/nfd/strategy/multicast");
++
++  // Producers: P1(9): /prefix/A, P2(0): /prefix/B, P3(38): /prefix/C, P4(29): /prefix/D, P5(27): /prefix/E
++  std::pair<uint32_t, std::string> prodDefs[5] = {
++    {9, "/prefix/A"}, {0, "/prefix/B"}, {38, "/prefix/C"}, {29, "/prefix/D"}, {27, "/prefix/E"}
++  };
++  for (int p = 0; p < 5; ++p) {
++    ndn::AppHelper pHelper ("ns3::ndn::Producer");
++    pHelper.SetPrefix (prodDefs[p].second);
++    pHelper.SetAttribute ("PayloadSize", UintegerValue (1200));
++    pHelper.Install (nodes.Get (prodDefs[p].first));
++  }
++
++  // Consumer definitions (Figure 9):
++  // C1 (Node 23), start 2.4s
++  // C2 (Node 34), start 3.3s
++  // C3 (Node 26), start 4.1s
++  // C4 (Node 12), start 0.9s
++  // C5 (Node 22), start 1.6s
++  struct ConsumerSchedule
++  {
++    uint32_t consumerId;
++    uint32_t nodeIndex;
++    double startTime;
++    std::vector<std::pair<double, std::string> > intervals; // (stopTime, prefix)
++  };
++
++  std::vector<ConsumerSchedule> sched = {
++    {1, 23, 2.4, {{3.0, "/prefix/B"}, {6.0, "/prefix/E"}, {10.0, "/prefix/A"}}},
++    {2, 34, 3.3, {{7.0, "/prefix/A"}, {10.0, "/prefix/B"}}},
++    {3, 26, 4.1, {{5.0, "/prefix/D"}, {10.0, "/prefix/C"}}},
++    {4, 12, 0.9, {{2.0, "/prefix/A"}, {6.0, "/prefix/C"}, {8.0, "/prefix/E"}, {10.0, "/prefix/D"}}},
++    {5, 22, 1.6, {{3.0, "/prefix/E"}, {6.0, "/prefix/B"}, {10.0, "/prefix/D"}}}
++  };
++
++  for (const auto& cs : sched) {
++    g_multiStats[cs.consumerId].startTime = Seconds (cs.startTime);
++    g_multiStats[cs.consumerId].stopTime = Seconds (10.0);
++
++    double curStart = cs.startTime;
++    for (const auto& iv : cs.intervals) {
++      if (iv.first <= curStart) continue;
++
++      if (scheme == "ndnADC") {
++        ndn::AppHelper cHelper ("ns3::ndn::ConsumerNdnAdc");
++        cHelper.SetPrefix (iv.second);
++        cHelper.SetAttribute ("InitialRate", DataRateValue (DataRate ("1Mbps")));
++        cHelper.SetAttribute ("BaseRate", DataRateValue (DataRate ("1Mbps")));
++        cHelper.SetAttribute ("UpperRate", DataRateValue (DataRate ("9Mbps")));
++        cHelper.SetAttribute ("MaxBandwidth", DataRateValue (DataRate ("9Mbps")));
++        cHelper.SetAttribute ("DataSize", UintegerValue (1200));
++        cHelper.SetAttribute ("Gamma", DoubleValue (0.15));
++        cHelper.SetAttribute ("SoftWindowFactor", DoubleValue (1.5));
++        cHelper.SetAttribute ("SoftWindowDecrease", DoubleValue (0.9));
++        cHelper.SetAttribute ("Alpha", DoubleValue (0.8));
++
++        ApplicationContainer app = cHelper.Install (nodes.Get (cs.nodeIndex));
++        app.Start (Seconds (curStart));
++        app.Stop (Seconds (iv.first));
++
++        app.Get (0)->TraceConnectWithoutContext ("FirstInterestDataDelay",
++          MakeBoundCallback (&OnFirstDelay, cs.consumerId));
++        app.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
++          MakeBoundCallback (&OnLastDelay, cs.consumerId));
++      }
++      else {
++        ndn::AppHelper cbrHelper ("ns3::ndn::ConsumerCbr");
++        cbrHelper.SetPrefix (iv.second);
++        cbrHelper.SetAttribute ("Frequency", DoubleValue (200.0));
++
++        ApplicationContainer app = cbrHelper.Install (nodes.Get (cs.nodeIndex));
++        app.Start (Seconds (curStart));
++        app.Stop (Seconds (iv.first));
++
++        app.Get (0)->TraceConnectWithoutContext ("FirstInterestDataDelay",
++          MakeBoundCallback (&OnFirstDelay, cs.consumerId));
++        app.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
++          MakeBoundCallback (&OnLastDelay, cs.consumerId));
++      }
++
++      curStart = iv.first;
++    }
++  }
++
++  Simulator::Stop (Seconds (10.0));
++  Simulator::Run ();
++
++  std::cout << std::fixed << std::setprecision (4);
++  std::cout << "\n================ MULTI-NODE EVALUATION RESULTS ================\n";
++  std::cout << "Scheme: " << scheme << " (40 nodes, 10s simulation duration)\n";
++  std::cout << "--------------------------------------------------------------------------------------------------\n";
++  std::cout << "Consumer | Packets | Throughput(Mbps) | Full Delay (s) | Last Delay (s) | Tx Count Mean\n";
++  std::cout << "--------------------------------------------------------------------------------------------------\n";
++
++  double totalThp = 0.0;
++  for (uint32_t cId = 1; cId <= 5; ++cId) {
++    const ConsumerNodeStats& s = g_multiStats[cId];
++    double dur = (s.stopTime - s.startTime).GetSeconds ();
++    double thp = (s.totalBytes * 8.0) / (dur * 1e6);
++    totalThp += thp;
++
++    double fdMean = CalcMean (s.fullDelays);
++    double ldMean = CalcMean (s.lastDelays);
++    std::vector<double> txD (s.txCounts.begin (), s.txCounts.end ());
++    double txMean = CalcMean (txD);
++
++    std::cout << "C" << cId << "      | "
++              << std::setw (7) << s.dataCount << " | "
++              << std::setw (16) << thp << " | "
++              << std::setw (14) << fdMean << " | "
++              << std::setw (14) << ldMean << " | "
++              << std::setw (13) << txMean << "\n";
++  }
++  std::cout << "--------------------------------------------------------------------------------------------------\n";
++  std::cout << "Total Average Throughput: " << totalThp << " Mbps\n";
++  std::cout << "==================================================================================================\n\n";
++
++  Simulator::Destroy ();
++  return 0;
++}
++
++} // namespace ns3
++
++int
++main (int argc, char* argv[])
++{
++  return ns3::main (argc, argv);
++}
+diff --git a/examples/ndn-ndnadc-small-scale.cpp b/examples/ndn-ndnadc-small-scale.cpp
+new file mode 100644
+index 0000000..762c313
+--- /dev/null
++++ b/examples/ndn-ndnadc-small-scale.cpp
+@@ -0,0 +1,269 @@
++/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
++/**
++ * Small-scale topology experiment from:
++ * "A Congestion Control Protocol for NDN-Based Ad Hoc Networks" (IEEE TMC 2026)
++ * Section VI-A & Figure 7 & Table VI.
++ *
++ * Topology:
++ *   Consumer 1: (0, 200, 0), starts at 0 s
++ *   Consumer 2: (0, 0, 0), starts at 3 s
++ *   Router 1: (100, 125, 0)
++ *   Router 2: (100, 75, 0)
++ *   Router 3: (100, 200, 0) -> (100, 0, 0) moving at 10 m/s for 20 s
++ *   Producer: (200, 100, 0)
++ */
++
++#include "ns3/core-module.h"
++#include "ns3/network-module.h"
++#include "ns3/wifi-module.h"
++#include "ns3/mobility-module.h"
++#include "ns3/ndnSIM-module.h"
++#include "ns3/ndnSIM/apps/ndn-app.hpp"
++
++#include <vector>
++#include <numeric>
++#include <cmath>
++#include <iomanip>
++
++namespace ns3 {
++
++struct ConsumerStats
++{
++  uint32_t dataCount = 0;
++  uint64_t totalBytes = 0;
++  std::vector<double> fullDelays;
++  std::vector<double> lastDelays;
++  std::vector<uint32_t> txCounts;
++  Time startTime = Seconds (0);
++  Time stopTime = Seconds (20);
++};
++
++static ConsumerStats g_c1Stats;
++static ConsumerStats g_c2Stats;
++
++static void
++OnFirstDelay (ConsumerStats* stats, Ptr<ndn::App> app, uint32_t seq, Time delay, uint32_t retxCount, int32_t hopCount)
++{
++  stats->dataCount++;
++  stats->totalBytes += 1200; // 1200-byte payload per Table VI
++  stats->fullDelays.push_back (delay.GetSeconds ());
++  stats->txCounts.push_back (retxCount + 1); // 1 initial + retxCount
++}
++
++static void
++OnLastDelay (ConsumerStats* stats, Ptr<ndn::App> app, uint32_t seq, Time delay, int32_t hopCount)
++{
++  stats->lastDelays.push_back (delay.GetSeconds ());
++}
++
++static double
++CalcMean (const std::vector<double>& v)
++{
++  if (v.empty ()) return 0.0;
++  double sum = std::accumulate (v.begin (), v.end (), 0.0);
++  return sum / v.size ();
++}
++
++static double
++CalcStdDev (const std::vector<double>& v, double mean)
++{
++  if (v.size () <= 1) return 0.0;
++  double sqSum = 0.0;
++  for (double val : v) {
++    sqSum += (val - mean) * (val - mean);
++  }
++  return std::sqrt (sqSum / (v.size () - 1));
++}
++
++int
++main (int argc, char* argv[])
++{
++  double gamma = 0.15;
++  double mSoft = 1.5;
++  double dSoft = 0.9;
++  double alpha = 0.8;
++  std::string scheme = "ndnADC"; // ndnADC, ndnADC-nosoft, CBR, AIMD
++
++  CommandLine cmd;
++  cmd.AddValue ("gamma", "Conservatism factor gamma", gamma);
++  cmd.AddValue ("mSoft", "Soft window factor Msoft", mSoft);
++  cmd.AddValue ("dSoft", "Soft window decrease Dsoft", dSoft);
++  cmd.AddValue ("alpha", "EWMA weight alpha", alpha);
++  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, ndnADC-nosoft, CBR, AIMD)", scheme);
++  cmd.Parse (argc, argv);
++
++  // Table VI configurations
++  Config::SetDefault ("ns3::WifiRemoteStationManager::RtsCtsThreshold", UintegerValue (200));
++  Config::SetDefault ("ns3::WifiRemoteStationManager::FragmentationThreshold", UintegerValue (2200));
++  Config::SetDefault ("ns3::WifiMacQueue::MaxSize", QueueSizeValue (QueueSize ("500p")));
++
++  NodeContainer nodes;
++  nodes.Create (6); // C1 (0), C2 (1), R1 (2), R2 (3), R3 (4), Producer (5)
++
++  // Wi-Fi Ad Hoc channel with Nakagami and ThreeLogDistance propagation loss (Table VI)
++  WifiHelper wifi;
++  wifi.SetStandard (WIFI_STANDARD_80211a);
++  wifi.SetRemoteStationManager ("ns3::ConstantRateWifiManager",
++                                "DataMode", StringValue ("OfdmRate9Mbps"),
++                                "ControlMode", StringValue ("OfdmRate9Mbps"));
++
++  YansWifiChannelHelper channel;
++  channel.SetPropagationDelay ("ns3::ConstantSpeedPropagationDelayModel");
++  channel.AddPropagationLoss ("ns3::ThreeLogDistancePropagationLossModel");
++  channel.AddPropagationLoss ("ns3::NakagamiPropagationLossModel");
++
++  YansWifiPhyHelper phy;
++  phy.SetChannel (channel.Create ());
++  phy.Set ("TxPowerStart", DoubleValue (10.0));
++  phy.Set ("TxPowerEnd", DoubleValue (10.0));
++
++  WifiMacHelper mac;
++  mac.SetType ("ns3::AdhocWifiMac");
++
++  NetDeviceContainer devices = wifi.Install (phy, mac, nodes);
++
++  // Mobility (Section VI-A(2) & Fig. 7)
++  MobilityHelper mobility;
++  Ptr<ListPositionAllocator> positions = CreateObject<ListPositionAllocator> ();
++  positions->Add (Vector (0, 200, 0));   // C1
++  positions->Add (Vector (0, 0, 0));     // C2
++  positions->Add (Vector (100, 125, 0)); // R1
++  positions->Add (Vector (100, 75, 0));  // R2
++  positions->Add (Vector (100, 200, 0)); // R3 initial
++  positions->Add (Vector (200, 100, 0)); // Producer
++  mobility.SetPositionAllocator (positions);
++  mobility.SetMobilityModel ("ns3::ConstantPositionMobilityModel");
++  mobility.Install (NodeContainer (nodes.Get (0), nodes.Get (1), nodes.Get (2), nodes.Get (3), nodes.Get (5)));
++
++  // Router 3 moves at 10 m/s from (100, 200, 0) to (100, 0, 0) over 20 s
++  MobilityHelper mobilityR3;
++  mobilityR3.SetMobilityModel ("ns3::ConstantVelocityMobilityModel");
++  mobilityR3.Install (nodes.Get (4));
++  Ptr<ConstantVelocityMobilityModel> cvmm = nodes.Get (4)->GetObject<ConstantVelocityMobilityModel> ();
++  cvmm->SetPosition (Vector (100, 200, 0));
++  cvmm->SetVelocity (Vector (0, -10.0, 0));
++
++  // NDN Stack Helper with LRU Cache of 10,000 packets (Table VI)
++  ndn::StackHelper ndnHelper;
++  ndnHelper.setCsSize (10000);
++  ndnHelper.SetDefaultRoutes (true);
++  ndnHelper.Install (nodes);
++
++  ndn::StrategyChoiceHelper::InstallAll ("/prefix", "/localhost/nfd/strategy/multicast");
++
++  // Producer at node 5
++  ndn::AppHelper producerHelper ("ns3::ndn::Producer");
++  producerHelper.SetPrefix ("/prefix");
++  producerHelper.SetAttribute ("PayloadSize", UintegerValue (1200));
++  producerHelper.Install (nodes.Get (5));
++
++  // Consumer Applications
++  ApplicationContainer c1Apps, c2Apps;
++  g_c1Stats.startTime = Seconds (0);
++  g_c1Stats.stopTime = Seconds (20);
++  g_c2Stats.startTime = Seconds (3);
++  g_c2Stats.stopTime = Seconds (20);
++
++  if (scheme == "ndnADC" || scheme == "ndnADC-nosoft") {
++    ndn::AppHelper adcHelper ("ns3::ndn::ConsumerNdnAdc");
++    adcHelper.SetPrefix ("/prefix");
++    adcHelper.SetAttribute ("InitialRate", DataRateValue (DataRate ("1Mbps")));
++    adcHelper.SetAttribute ("BaseRate", DataRateValue (DataRate ("1Mbps")));
++    adcHelper.SetAttribute ("UpperRate", DataRateValue (DataRate ("9Mbps")));
++    adcHelper.SetAttribute ("MaxBandwidth", DataRateValue (DataRate ("9Mbps")));
++    adcHelper.SetAttribute ("DataSize", UintegerValue (1200));
++    adcHelper.SetAttribute ("Gamma", DoubleValue (gamma));
++    adcHelper.SetAttribute ("Alpha", DoubleValue (alpha));
++    if (scheme == "ndnADC-nosoft") {
++      adcHelper.SetAttribute ("SoftWindowFactor", DoubleValue (1e9)); // Disable soft-window limit
++    }
++    else {
++      adcHelper.SetAttribute ("SoftWindowFactor", DoubleValue (mSoft));
++      adcHelper.SetAttribute ("SoftWindowDecrease", DoubleValue (dSoft));
++    }
++
++    c1Apps = adcHelper.Install (nodes.Get (0));
++    c2Apps = adcHelper.Install (nodes.Get (1));
++  }
++  else if (scheme == "CBR") {
++    ndn::AppHelper cbrHelper ("ns3::ndn::ConsumerCbr");
++    cbrHelper.SetPrefix ("/prefix");
++    cbrHelper.SetAttribute ("Frequency", DoubleValue (200.0)); // 200 pps
++    c1Apps = cbrHelper.Install (nodes.Get (0));
++    c2Apps = cbrHelper.Install (nodes.Get (1));
++  }
++  else if (scheme == "AIMD") {
++    ndn::AppHelper aimdHelper ("ns3::ndn::ConsumerWindow");
++    aimdHelper.SetPrefix ("/prefix");
++    c1Apps = aimdHelper.Install (nodes.Get (0));
++    c2Apps = aimdHelper.Install (nodes.Get (1));
++  }
++
++  c1Apps.Start (Seconds (0));
++  c1Apps.Stop (Seconds (20));
++  c1Apps.Get (0)->TraceConnectWithoutContext ("FirstInterestDataDelay",
++    MakeBoundCallback (&OnFirstDelay, &g_c1Stats));
++  c1Apps.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
++    MakeBoundCallback (&OnLastDelay, &g_c1Stats));
++
++  c2Apps.Start (Seconds (3));
++  c2Apps.Stop (Seconds (20));
++  c2Apps.Get (0)->TraceConnectWithoutContext ("FirstInterestDataDelay",
++    MakeBoundCallback (&OnFirstDelay, &g_c2Stats));
++  c2Apps.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
++    MakeBoundCallback (&OnLastDelay, &g_c2Stats));
++
++  Simulator::Stop (Seconds (20.0));
++  Simulator::Run ();
++
++  // Compute Metrics matching Table VIII & Fig. 10 / Fig. 11
++  double c1Duration = (g_c1Stats.stopTime - g_c1Stats.startTime).GetSeconds ();
++  double c2Duration = (g_c2Stats.stopTime - g_c2Stats.startTime).GetSeconds ();
++  double c1Throughput = (g_c1Stats.totalBytes * 8.0) / (c1Duration * 1e6);
++  double c2Throughput = (g_c2Stats.totalBytes * 8.0) / (c2Duration * 1e6);
++  double totalThroughput = c1Throughput + c2Throughput;
++
++  double c1FullDelayMean = CalcMean (g_c1Stats.fullDelays);
++  double c1FullDelayStd = CalcStdDev (g_c1Stats.fullDelays, c1FullDelayMean);
++  double c2FullDelayMean = CalcMean (g_c2Stats.fullDelays);
++  double c2FullDelayStd = CalcStdDev (g_c2Stats.fullDelays, c2FullDelayMean);
++
++  double c1LastDelayMean = CalcMean (g_c1Stats.lastDelays);
++  double c1LastDelayStd = CalcStdDev (g_c1Stats.lastDelays, c1LastDelayMean);
++  double c2LastDelayMean = CalcMean (g_c2Stats.lastDelays);
++  double c2LastDelayStd = CalcStdDev (g_c2Stats.lastDelays, c2LastDelayMean);
++
++  std::vector<double> c1TxDouble (g_c1Stats.txCounts.begin (), g_c1Stats.txCounts.end ());
++  std::vector<double> c2TxDouble (g_c2Stats.txCounts.begin (), g_c2Stats.txCounts.end ());
++  double c1TxMean = CalcMean (c1TxDouble);
++  double c1TxStd = CalcStdDev (c1TxDouble, c1TxMean);
++  double c2TxMean = CalcMean (c2TxDouble);
++  double c2TxStd = CalcStdDev (c2TxDouble, c2TxMean);
++
++  std::cout << std::fixed << std::setprecision (4);
++  std::cout << "\n================ EXPERIMENTAL EVALUATION RESULTS ================\n";
++  std::cout << "Scheme: " << scheme << " (gamma=" << gamma << ", Msoft=" << mSoft << ", Dsoft=" << dSoft << ")\n";
++  std::cout << "-----------------------------------------------------------------\n";
++  std::cout << "Metric                   | Consumer 1        | Consumer 2        | Total / Avg\n";
++  std::cout << "-----------------------------------------------------------------\n";
++  std::cout << "Data Packets Received    | " << std::setw (17) << g_c1Stats.dataCount << " | " << std::setw (17) << g_c2Stats.dataCount << " | " << std::setw (11) << (g_c1Stats.dataCount + g_c2Stats.dataCount) << "\n";
++  std::cout << "Throughput (Mbps)        | " << std::setw (17) << c1Throughput << " | " << std::setw (17) << c2Throughput << " | " << std::setw (11) << totalThroughput << "\n";
++  std::cout << "Full Delay Mean (s)      | " << std::setw (17) << c1FullDelayMean << " | " << std::setw (17) << c2FullDelayMean << " | " << std::setw (11) << (c1FullDelayMean + c2FullDelayMean) / 2.0 << "\n";
++  std::cout << "Full Delay Std (s)       | " << std::setw (17) << c1FullDelayStd << " | " << std::setw (17) << c2FullDelayStd << " |\n";
++  std::cout << "Last Delay Mean (s)      | " << std::setw (17) << c1LastDelayMean << " | " << std::setw (17) << c2LastDelayMean << " | " << std::setw (11) << (c1LastDelayMean + c2LastDelayMean) / 2.0 << "\n";
++  std::cout << "Last Delay Std (s)       | " << std::setw (17) << c1LastDelayStd << " | " << std::setw (17) << c2LastDelayStd << " |\n";
++  std::cout << "Transmission Count Mean  | " << std::setw (17) << c1TxMean << " | " << std::setw (17) << c2TxMean << " | " << std::setw (11) << (c1TxMean + c2TxMean) / 2.0 << "\n";
++  std::cout << "Transmission Count Std   | " << std::setw (17) << c1TxStd << " | " << std::setw (17) << c2TxStd << " |\n";
++  std::cout << "=================================================================\n\n";
++
++  Simulator::Destroy ();
++  return 0;
++}
++
++} // namespace ns3
++
++int
++main (int argc, char* argv[])
++{
++  return ns3::main (argc, argv);
++}
+diff --git a/examples/ndn-ndnadc-wifi.cpp b/examples/ndn-ndnadc-wifi.cpp
+new file mode 100644
+index 0000000..bd443a1
+--- /dev/null
++++ b/examples/ndn-ndnadc-wifi.cpp
+@@ -0,0 +1,112 @@
++/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
++
++#include "ns3/core-module.h"
++#include "ns3/network-module.h"
++#include "ns3/wifi-module.h"
++#include "ns3/mobility-module.h"
++#include "ns3/ndnSIM-module.h"
++
++namespace ns3 {
++
++static void
++TraceRate (double, double value)
++{
++  std::cout << Simulator::Now ().GetSeconds () << " wifi-rate-bps " << value << std::endl;
++}
++
++static void
++TraceCwnd (double, double value)
++{
++  std::cout << Simulator::Now ().GetSeconds () << " cwnd " << value << std::endl;
++}
++
++int
++main (int argc, char* argv[])
++{
++  double initialRateMbps = 10.0;
++  bool cwndComparison = false;
++  bool modifiedSircInitialization = false;
++  CommandLine cmd;
++  cmd.AddValue ("initialRateMbps", "Initial ndnADC rate in Mbps", initialRateMbps);
++  cmd.AddValue ("cwndComparison", "Use the paper's modified cwnd equations (28)-(29)",
++               cwndComparison);
++  cmd.AddValue ("modifiedSircInitialization", "Enable Equation (1) initialization interval",
++               modifiedSircInitialization);
++  cmd.Parse (argc, argv);
++
++  WifiHelper wifi;
++  wifi.SetStandard (WIFI_STANDARD_80211a);
++  wifi.SetRemoteStationManager ("ns3::ConstantRateWifiManager",
++                                "DataMode", StringValue ("OfdmRate24Mbps"));
++
++  YansWifiChannelHelper channel;
++  channel.SetPropagationDelay ("ns3::ConstantSpeedPropagationDelayModel");
++  channel.AddPropagationLoss ("ns3::RangePropagationLossModel",
++                              "MaxRange", DoubleValue (80.0));
++
++  YansWifiPhyHelper phy;
++  phy.SetChannel (channel.Create ());
++  phy.Set ("TxPowerStart", DoubleValue (5.0));
++  phy.Set ("TxPowerEnd", DoubleValue (5.0));
++
++  WifiMacHelper mac;
++  mac.SetType ("ns3::AdhocWifiMac");
++
++  NodeContainer nodes;
++  nodes.Create (4);
++  NetDeviceContainer devices = wifi.Install (phy, mac, nodes);
++
++  MobilityHelper mobility;
++  Ptr<ListPositionAllocator> positions = CreateObject<ListPositionAllocator> ();
++  positions->Add (Vector (0, 0, 0));
++  positions->Add (Vector (20, 0, 0));
++  positions->Add (Vector (40, 0, 0));
++  positions->Add (Vector (60, 0, 0));
++  mobility.SetPositionAllocator (positions);
++  mobility.SetMobilityModel ("ns3::ConstantPositionMobilityModel");
++  mobility.Install (nodes);
++
++  ndn::StackHelper ndnHelper;
++  ndnHelper.SetDefaultRoutes (true);
++  ndnHelper.Install (nodes);
++  ndn::StrategyChoiceHelper::InstallAll ("/prefix", "/localhost/nfd/strategy/multicast");
++
++  ndn::AppHelper adcHelper ("ns3::ndn::ConsumerNdnAdc");
++  adcHelper.SetPrefix ("/prefix");
++  adcHelper.SetAttribute ("InitialRate",
++                          DataRateValue (DataRate (std::to_string (initialRateMbps) + "Mbps")));
++  adcHelper.SetAttribute ("BaseRate", DataRateValue (DataRate ("1Mbps")));
++  adcHelper.SetAttribute ("UpperRate", DataRateValue (DataRate ("24Mbps")));
++  adcHelper.SetAttribute ("MaxBandwidth", DataRateValue (DataRate ("24Mbps")));
++  adcHelper.SetAttribute ("UseCwndComparison", BooleanValue (cwndComparison));
++  adcHelper.SetAttribute ("UseModifiedSircInitialization",
++                          BooleanValue (modifiedSircInitialization));
++  ApplicationContainer adc = adcHelper.Install (nodes.Get (0));
++  adc.Get (0)->TraceConnectWithoutContext ("CurrentRate", MakeCallback (&TraceRate));
++  adc.Get (0)->TraceConnectWithoutContext ("Cwnd", MakeCallback (&TraceCwnd));
++  adc.Stop (Seconds (10));
++
++  ndn::AppHelper interfererHelper ("ns3::ndn::ConsumerCbr");
++  interfererHelper.SetPrefix ("/prefix");
++  interfererHelper.SetAttribute ("Frequency", DoubleValue (200.0));
++  interfererHelper.Install (nodes.Get (1)).Stop (Seconds (10));
++  interfererHelper.Install (nodes.Get (2)).Stop (Seconds (10));
++
++  ndn::AppHelper producerHelper ("ns3::ndn::Producer");
++  producerHelper.SetPrefix ("/prefix");
++  producerHelper.SetAttribute ("PayloadSize", UintegerValue (1200));
++  producerHelper.Install (nodes.Get (3));
++
++  Simulator::Stop (Seconds (12));
++  Simulator::Run ();
++  Simulator::Destroy ();
++  return 0;
++}
++
++} // namespace ns3
++
++int
++main (int argc, char* argv[])
++{
++  return ns3::main (argc, argv);
++}
+diff --git a/examples/ndn-ndnadc.cpp b/examples/ndn-ndnadc.cpp
+new file mode 100644
+index 0000000..6dd8516
+--- /dev/null
++++ b/examples/ndn-ndnadc.cpp
+@@ -0,0 +1,102 @@
++/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
++
++#include "ns3/core-module.h"
++#include "ns3/network-module.h"
++#include "ns3/point-to-point-module.h"
++#include "ns3/traffic-control-module.h"
++#include "ns3/ndnSIM-module.h"
++
++namespace ns3 {
++
++static void
++TraceRate (double, double value)
++{
++  std::cout << Simulator::Now ().GetSeconds () << " rate-bps " << value << std::endl;
++}
++
++static void
++TraceInFlight (uint32_t, uint32_t value)
++{
++  std::cout << Simulator::Now ().GetSeconds () << " in-flight " << value << std::endl;
++}
++
++static void
++TraceBanc (double, double value)
++{
++  std::cout << Simulator::Now ().GetSeconds () << " banc-value " << value << std::endl;
++}
++
++int
++main (int argc, char* argv[])
++{
++  double delayRatio = 0.8;
++  double initialRateMbps = 1.0;
++  CommandLine cmd;
++  cmd.AddValue ("delayRatio", "Injected D2Con delay ratio feedback", delayRatio);
++  cmd.AddValue ("initialRateMbps", "Initial D2Con Interest rate in Mbps", initialRateMbps);
++  cmd.Parse (argc, argv);
++
++  Config::SetDefault ("ns3::PointToPointNetDevice::DataRate", StringValue ("5Mbps"));
++  Config::SetDefault ("ns3::PointToPointChannel::Delay", StringValue ("10ms"));
++
++  NodeContainer nodes;
++  nodes.Create (3);
++
++  PointToPointHelper p2p;
++  NetDeviceContainer firstLink = p2p.Install (nodes.Get (0), nodes.Get (1));
++  NetDeviceContainer secondLink = p2p.Install (nodes.Get (1), nodes.Get (2));
++
++  ndn::StackHelper ndnHelper;
++  ndnHelper.SetDefaultRoutes (true);
++  ndnHelper.InstallAll ();
++  for (NodeContainer::Iterator node = nodes.Begin (); node != nodes.End (); ++node) {
++    (*node)->AggregateObject (CreateObject<TrafficControlLayer> ());
++  }
++
++  TrafficControlHelper bancHelper;
++  bancHelper.SetRootQueueDisc ("ns3::NdnAdcBancQueueDisc",
++                               "Bandwidth", DataRateValue (DataRate ("5Mbps")),
++                               "NeighborCount", UintegerValue (1));
++  QueueDiscContainer firstBanc = bancHelper.Install (firstLink);
++  QueueDiscContainer secondBanc = bancHelper.Install (secondLink);
++  firstBanc.Get (0)->TraceConnectWithoutContext ("AllocatedRate", MakeCallback (&TraceBanc));
++  firstBanc.Get (0)->TraceConnectWithoutContext ("QueueDelay", MakeCallback (&TraceBanc));
++  firstBanc.Get (0)->TraceConnectWithoutContext ("DelayRatio", MakeCallback (&TraceBanc));
++  secondBanc.Get (0)->TraceConnectWithoutContext ("AllocatedRate", MakeCallback (&TraceBanc));
++  secondBanc.Get (0)->TraceConnectWithoutContext ("QueueDelay", MakeCallback (&TraceBanc));
++  secondBanc.Get (0)->TraceConnectWithoutContext ("DelayRatio", MakeCallback (&TraceBanc));
++
++  ndn::StrategyChoiceHelper::InstallAll ("/prefix", "/localhost/nfd/strategy/multicast");
++
++  ndn::AppHelper consumerHelper ("ns3::ndn::ConsumerNdnAdc");
++  consumerHelper.SetPrefix ("/prefix");
++  consumerHelper.SetAttribute ("InitialRate",
++                               DataRateValue (DataRate (std::to_string (initialRateMbps) + "Mbps")));
++  consumerHelper.SetAttribute ("BaseRate", DataRateValue (DataRate ("1Mbps")));
++  consumerHelper.SetAttribute ("UpperRate", DataRateValue (DataRate ("5Mbps")));
++  consumerHelper.SetAttribute ("MaxBandwidth", DataRateValue (DataRate ("5Mbps")));
++  consumerHelper.SetAttribute ("DelayRatio", DoubleValue (delayRatio));
++  consumerHelper.SetAttribute ("UseInjectedDelayRatio", BooleanValue (true));
++  ApplicationContainer consumers = consumerHelper.Install (nodes.Get (0));
++  consumers.Get (0)->TraceConnectWithoutContext ("CurrentRate", MakeCallback (&TraceRate));
++  consumers.Get (0)->TraceConnectWithoutContext ("InFlight", MakeCallback (&TraceInFlight));
++  consumers.Stop (Seconds (5));
++
++  ndn::AppHelper producerHelper ("ns3::ndn::Producer");
++  producerHelper.SetPrefix ("/prefix");
++  producerHelper.SetAttribute ("PayloadSize", StringValue ("1200"));
++  producerHelper.Install (nodes.Get (2));
++
++  Simulator::Stop (Seconds (6));
++  Simulator::Run ();
++  Simulator::Destroy ();
++  return 0;
++}
++
++} // namespace ns3
++
++int
++main (int argc, char* argv[])
++{
++  return ns3::main (argc, argv);
++}

@@ -1,0 +1,5 @@
+Patch base revisions (patches apply at these repository roots):
+ns-3: 1b3bab9b6dba5f1e616c0b286eb889e9ce3d5d59
+ndnSIM: 90d50396654dabad54b6979f2dc8fa929ade544c
+NFD: 361b381b9b552ff3341aa160858bea1d470d2122
+ndn-cxx: 2b51e5796415b5d41fe268b35250b9453f16d3d6

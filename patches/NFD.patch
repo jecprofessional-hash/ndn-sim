@@ -1,0 +1,66 @@
+diff --git a/daemon/face/generic-link-service.cpp b/daemon/face/generic-link-service.cpp
+index 1ab78fe7..89626e02 100644
+--- a/daemon/face/generic-link-service.cpp
++++ b/daemon/face/generic-link-service.cpp
+@@ -166,6 +166,16 @@ GenericLinkService::encodeLpFields(const ndn::PacketBase& netPkt, lp::Packet& lp
+     lpPacket.add<lp::CongestionMarkField>(*congestionMarkTag);
+   }
+ 
++  auto delayRatioTag = netPkt.getTag<lp::NdnAdcDelayRatioTag>();
++  if (delayRatioTag != nullptr) {
++    lpPacket.add<lp::NdnAdcDelayRatioField>(*delayRatioTag);
++  }
++
++  auto macAddressTag = netPkt.getTag<lp::NdnAdcMacAddressTag>();
++  if (macAddressTag != nullptr) {
++    lpPacket.add<lp::NdnAdcMacAddressField>(*macAddressTag);
++  }
++
+   if (m_options.allowSelfLearning) {
+     auto nonDiscoveryTag = netPkt.getTag<lp::NonDiscoveryTag>();
+     if (nonDiscoveryTag != nullptr) {
+@@ -413,6 +423,14 @@ GenericLinkService::decodeInterest(const Block& netPkt, const lp::Packet& firstP
+     interest->setTag(make_shared<lp::CongestionMarkTag>(firstPkt.get<lp::CongestionMarkField>()));
+   }
+ 
++  if (firstPkt.has<lp::NdnAdcDelayRatioField>()) {
++    interest->setTag(make_shared<lp::NdnAdcDelayRatioTag>(firstPkt.get<lp::NdnAdcDelayRatioField>()));
++  }
++
++  if (firstPkt.has<lp::NdnAdcMacAddressField>()) {
++    interest->setTag(make_shared<lp::NdnAdcMacAddressTag>(firstPkt.get<lp::NdnAdcMacAddressField>()));
++  }
++
+   if (firstPkt.has<lp::NonDiscoveryField>()) {
+     if (m_options.allowSelfLearning) {
+       interest->setTag(make_shared<lp::NonDiscoveryTag>(firstPkt.get<lp::NonDiscoveryField>()));
+@@ -479,6 +497,14 @@ GenericLinkService::decodeData(const Block& netPkt, const lp::Packet& firstPkt,
+     data->setTag(make_shared<lp::CongestionMarkTag>(firstPkt.get<lp::CongestionMarkField>()));
+   }
+ 
++  if (firstPkt.has<lp::NdnAdcDelayRatioField>()) {
++    data->setTag(make_shared<lp::NdnAdcDelayRatioTag>(firstPkt.get<lp::NdnAdcDelayRatioField>()));
++  }
++
++  if (firstPkt.has<lp::NdnAdcMacAddressField>()) {
++    data->setTag(make_shared<lp::NdnAdcMacAddressTag>(firstPkt.get<lp::NdnAdcMacAddressField>()));
++  }
++
+   if (firstPkt.has<lp::NonDiscoveryField>()) {
+     ++nInNetInvalid;
+     NFD_LOG_FACE_WARN("received NonDiscovery with Data: DROP");
+@@ -527,6 +553,14 @@ GenericLinkService::decodeNack(const Block& netPkt, const lp::Packet& firstPkt,
+     nack.setTag(make_shared<lp::CongestionMarkTag>(firstPkt.get<lp::CongestionMarkField>()));
+   }
+ 
++  if (firstPkt.has<lp::NdnAdcDelayRatioField>()) {
++    nack.setTag(make_shared<lp::NdnAdcDelayRatioTag>(firstPkt.get<lp::NdnAdcDelayRatioField>()));
++  }
++
++  if (firstPkt.has<lp::NdnAdcMacAddressField>()) {
++    nack.setTag(make_shared<lp::NdnAdcMacAddressTag>(firstPkt.get<lp::NdnAdcMacAddressField>()));
++  }
++
+   if (firstPkt.has<lp::NonDiscoveryField>()) {
+     ++nInNetInvalid;
+     NFD_LOG_FACE_WARN("received NonDiscovery with Nack: DROP");
