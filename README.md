@@ -7,7 +7,7 @@ This repository contains the review materials for the ndnADC congestion-control 
 1. Read [the equation-to-code evidence map](docs/ndnadc-equation-evidence.md). It maps each paper equation to implementation locations, run-time evidence, and any approximation or limitation.
 2. Read [the implementation overview](docs/ndnadc-implementation.md) for design context.
 3. Use [the beginner ndnSIM guide](docs/ndnSIM-from-zero-guide.md) for setup and learning exercises.
-4. Read the [equation effects analysis](docs/ndnadc-equation-effects-analysis.md) for observed controller and BANC behavior, with captured simulator output under [`analysis/raw/`](analysis/raw/README.md).
+4. Read the [equation effects analysis in PDF](docs/ndnadc-equation-effects-analysis.pdf) or [Markdown](docs/ndnadc-equation-effects-analysis.md) for observed controller and BANC behavior, with captured simulator output under [`analysis/raw/`](analysis/raw/README.md).
 5. Review [the captured build log](logs/ndnadc-build-log.txt) and run commands and sample output in the evidence map.
 
 ## Source patches
