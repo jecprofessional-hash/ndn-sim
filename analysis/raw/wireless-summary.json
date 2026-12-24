@@ -1,0 +1,32 @@
+{
+  "wifi_banc": {
+    "records": 6203,
+    "neighbor_count_sequence_observed": [
+      1,
+      2,
+      4
+    ],
+    "delta_min": 0.1,
+    "delta_max": 0.9,
+    "tpnow_min_bps": 0.0,
+    "tpnow_max_bps": 6764160.0,
+    "bava_min_bps": 196202.0,
+    "bava_max_bps": 5397480.0,
+    "rallo_min_bps": 621330.0,
+    "rallo_max_bps": 5400000.0,
+    "queue_bytes_max": 41052.0,
+    "queue_delay_ms_values": [
+      1.0
+    ]
+  },
+  "wifi_cwnd": {
+    "updates": 1987,
+    "first_time_s": 0.00197333,
+    "first_cwnd": 2.0,
+    "threshold": 14.0,
+    "last_time_s": 9.99623,
+    "last_cwnd": 64.3858,
+    "min_cwnd": 2.0,
+    "max_cwnd": 64.3858
+  }
+}

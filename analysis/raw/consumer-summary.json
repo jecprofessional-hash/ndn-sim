@@ -1,0 +1,62 @@
+[
+  {
+    "case": "low",
+    "delay_ratio": 0.8,
+    "exit_code": 0,
+    "rate_updates": 62,
+    "first_rate_bps": 995098.0,
+    "last_rate_bps": 225000.0,
+    "min_rate_bps": 215826.0,
+    "max_rate_bps": 995098.0,
+    "last_update_s": 4.84807,
+    "wall_s": 1.66,
+    "inflight_increase_events": 103,
+    "median_first_10_send_gaps_ms": 9.7004,
+    "median_last_10_send_gaps_ms": 89.91
+  },
+  {
+    "case": "neutral",
+    "delay_ratio": 1.0,
+    "exit_code": 0,
+    "rate_updates": 1,
+    "first_rate_bps": 800000.0,
+    "last_rate_bps": 800000.0,
+    "min_rate_bps": 800000.0,
+    "max_rate_bps": 800000.0,
+    "last_update_s": 5.2,
+    "wall_s": 2.29,
+    "inflight_increase_events": 339,
+    "median_first_10_send_gaps_ms": 9.6528,
+    "median_last_10_send_gaps_ms": 12.25
+  },
+  {
+    "case": "high",
+    "delay_ratio": 1.2,
+    "exit_code": 0,
+    "rate_updates": 218,
+    "first_rate_bps": 1032680.0,
+    "last_rate_bps": 5400000.0,
+    "min_rate_bps": 1032680.0,
+    "max_rate_bps": 6750000.0,
+    "last_update_s": 5.2,
+    "wall_s": 4.39,
+    "inflight_increase_events": 1725,
+    "median_first_10_send_gaps_ms": 9.6,
+    "median_last_10_send_gaps_ms": 2.575
+  },
+  {
+    "case": "negative",
+    "delay_ratio": -1.0,
+    "exit_code": 0,
+    "rate_updates": 13,
+    "first_rate_bps": 800000.0,
+    "last_rate_bps": 66812.1,
+    "min_rate_bps": 66812.1,
+    "max_rate_bps": 800000.0,
+    "last_update_s": 1.52517,
+    "wall_s": 1.38,
+    "inflight_increase_events": 48,
+    "median_first_10_send_gaps_ms": 12.066,
+    "median_last_10_send_gaps_ms": 191.84
+  }
+]

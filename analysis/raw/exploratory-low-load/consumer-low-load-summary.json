@@ -1,0 +1,54 @@
+[
+  {
+    "case": "low",
+    "delay_ratio": 0.8,
+    "initial_rate_mbps": 0.1,
+    "exit_code": 0,
+    "rate_updates": 10,
+    "first_rate_bps": 97750.0,
+    "last_rate_bps": 225000.0,
+    "min_rate_bps": 91613.8,
+    "max_rate_bps": 225000.0,
+    "peak_in_flight": 2,
+    "wall_s": 1.34
+  },
+  {
+    "case": "neutral",
+    "delay_ratio": 1.0,
+    "initial_rate_mbps": 0.1,
+    "exit_code": 0,
+    "rate_updates": 7,
+    "first_rate_bps": 109676.0,
+    "last_rate_bps": 225000.0,
+    "min_rate_bps": 109676.0,
+    "max_rate_bps": 225000.0,
+    "peak_in_flight": 2,
+    "wall_s": 1.36
+  },
+  {
+    "case": "high",
+    "delay_ratio": 1.2,
+    "initial_rate_mbps": 0.1,
+    "exit_code": 0,
+    "rate_updates": 163,
+    "first_rate_bps": 115000.0,
+    "last_rate_bps": 5400000.0,
+    "min_rate_bps": 115000.0,
+    "max_rate_bps": 6750000.0,
+    "peak_in_flight": 19,
+    "wall_s": 3.88
+  },
+  {
+    "case": "negative",
+    "delay_ratio": -1.0,
+    "initial_rate_mbps": 0.1,
+    "exit_code": 0,
+    "rate_updates": 9,
+    "first_rate_bps": 80000.0,
+    "last_rate_bps": 225000.0,
+    "min_rate_bps": 64000.0,
+    "max_rate_bps": 225000.0,
+    "peak_in_flight": 2,
+    "wall_s": 1.28
+  }
+]

@@ -1,0 +1,12 @@
+Waf: Entering directory `/home/pratick/ndnSIM/ns-3/build'
+Waf: Leaving directory `/home/pratick/ndnSIM/ns-3/build'
+Build commands will be stored in build/compile_commands.json
+'build' finished successfully (0.937s)
+0.0096 wifi-rate-bps 1.82997e+06
+0.55 wifi-rate-bps 1.46398e+06
+1.08804 wifi-rate-bps 1.31758e+06
+1.09553 wifi-rate-bps 1.18582e+06
+1.1 wifi-rate-bps 948656
+1.7 wifi-rate-bps 758925
+1.75 wifi-rate-bps 607140
+1.9 wifi-rate-bps 540000
