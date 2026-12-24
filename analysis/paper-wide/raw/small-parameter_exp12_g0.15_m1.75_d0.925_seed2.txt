@@ -5,13 +5,13 @@ Scheme: ndnADC (gamma=0.1500, Msoft=1.7500, Dsoft=0.9250)
 -----------------------------------------------------------------
 Metric                   | Consumer 1        | Consumer 2        | Total / Avg
 -----------------------------------------------------------------
-Data Packets Received    |               152 |               113 |         265
-Throughput (Mbps)        |            0.0730 |            0.0638 |      0.1368
-Full Delay Mean (s)      |            0.3161 |            0.5279 |      0.4220
-Full Delay Std (s)       |            0.5891 |            0.8979 |
-Last Delay Mean (s)      |            0.0024 |            0.0014 |      0.0019
-Last Delay Std (s)       |            0.0023 |            0.0009 |
-Transmission Count Mean  |            2.7434 |            3.0354 |      2.8894
-Transmission Count Std   |            1.3882 |            1.6417 |
+Data Packets Received    |               179 |               123 |         302
+Throughput (Mbps)        |            0.0859 |            0.0695 |      0.1554
+Full Delay Mean (s)      |            0.2783 |            0.4789 |      0.3786
+Full Delay Std (s)       |            0.5213 |            0.8146 |
+Last Delay Mean (s)      |            0.0025 |            0.0016 |      0.0020
+Last Delay Std (s)       |            0.0022 |            0.0010 |
+Transmission Count Mean  |            2.6927 |            3.0488 |      2.8708
+Transmission Count Std   |            1.2544 |            1.7266 |
 =================================================================
 

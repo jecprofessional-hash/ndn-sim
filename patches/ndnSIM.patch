@@ -840,10 +840,10 @@ index 1dbb9f4..8b0697b 100644
  
 diff --git a/apps/ndn-consumer-ndnadc.cpp b/apps/ndn-consumer-ndnadc.cpp
 new file mode 100644
-index 0000000..5a58716
+index 0000000..3cde695
 --- /dev/null
 +++ b/apps/ndn-consumer-ndnadc.cpp
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,468 @@
 +/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 +
 +#include "ndn-consumer-ndnadc.hpp"
@@ -917,6 +917,11 @@ index 0000000..5a58716
 +                     BooleanValue (false),
 +                     MakeBooleanAccessor (&ConsumerNdnAdc::m_useCwndComparison),
 +                     MakeBooleanChecker ())
++      .AddAttribute ("TimeoutRateDecrease",
++                     "Apply multiplicative rate decrease on Interest timeout (diagnostic option).",
++                     BooleanValue (false),
++                     MakeBooleanAccessor (&ConsumerNdnAdc::m_timeoutRateDecrease),
++                     MakeBooleanChecker ())
 +      .AddAttribute ("InitialCwnd", "Initial congestion window for the cwnd comparison.",
 +                     DoubleValue (1.0), MakeDoubleAccessor (&ConsumerNdnAdc::m_cwnd),
 +                     MakeDoubleChecker<double> (1.0))
@@ -955,6 +960,18 @@ index 0000000..5a58716
 +      .AddTraceSource ("InFlight", "Current number of outstanding Interests.",
 +                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_inFlightTrace),
 +                       "ns3::TracedValueCallback::Uint32")
++      .AddTraceSource ("TimeoutCount", "Cumulative number of Interest timeouts.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_timeoutCount),
++                       "ns3::TracedValueCallback::Uint32")
++      .AddTraceSource ("SmoothedRtt", "Smoothed RTT used to calculate the soft-window BDP, in seconds.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_smoothedRttTrace),
++                       "ns3::TracedValueCallback::Double")
++      .AddTraceSource ("SoftWindowThreshold", "Current Msoft times BDP threshold, in Interests.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_softWindowThresholdTrace),
++                       "ns3::TracedValueCallback::Double")
++      .AddTraceSource ("SoftWindowActive", "Whether in-flight Interests exceed the soft-window threshold.",
++                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_softWindowActiveTrace),
++                       "ns3::TracedValueCallback::Bool")
 +      .AddTraceSource ("Cwnd", "Current window in the paper's comparison mode.",
 +                       MakeTraceSourceAccessor (&ConsumerNdnAdc::m_cwnd),
 +                       "ns3::TracedValueCallback::Double");
@@ -974,6 +991,7 @@ index 0000000..5a58716
 +    m_alpha (0.8),
 +    m_useInjectedDelayRatio (false),
 +    m_useCwndComparison (false),
++    m_timeoutRateDecrease (false),
 +    m_cwnd (1.0),
 +    m_slowStartThreshold (14.0),
 +    m_useModifiedSircInitialization (false),
@@ -987,7 +1005,11 @@ index 0000000..5a58716
 +    m_avgDataSizeBytes (1200.0),
 +    m_currentRate (1e6),
 +    m_delayRatio (1.0),
-+    m_inFlightTrace (0)
++    m_inFlightTrace (0),
++    m_timeoutCount (0),
++    m_smoothedRttTrace (Seconds (0.2).GetSeconds ()),
++    m_softWindowThresholdTrace (0.0),
++    m_softWindowActiveTrace (false)
 +{
 +  m_seqMax = std::numeric_limits<uint32_t>::max ();
 +
@@ -1158,7 +1180,11 @@ index 0000000..5a58716
 +  const double wSoft = (static_cast<double> (m_maxBandwidth.GetBitRate ()) *
 +                        m_smoothedRtt.GetSeconds ()) / sDataBits;
 +  const double softThreshold = m_softWindowFactor * wSoft;
-+  if (static_cast<double> (m_inFlight) > softThreshold) {
++  const bool softWindowActive = static_cast<double> (m_inFlight) > softThreshold;
++  m_smoothedRttTrace = m_smoothedRtt.GetSeconds ();
++  m_softWindowThresholdTrace = softThreshold;
++  m_softWindowActiveTrace = softWindowActive;
++  if (softWindowActive) {
 +    currentRate *= m_softWindowDecrease;
 +  }
 +
@@ -1272,15 +1298,13 @@ index 0000000..5a58716
 +void
 +ConsumerNdnAdc::OnTimeout (uint32_t sequenceNumber)
 +{
++  ++m_timeoutCount;
 +  if (m_inFlight > 0) {
 +    --m_inFlight;
 +  }
 +  m_inFlightTrace = m_inFlight;
 +
-+  if (m_useCwndComparison) {
-+    m_delayRatio = -1.0;
-+  }
-+  else {
++  if (!m_useCwndComparison && m_timeoutRateDecrease) {
 +    UpdateRate (-1.0, m_minRto);
 +  }
 +  Consumer::OnTimeout (sequenceNumber);
@@ -1290,10 +1314,10 @@ index 0000000..5a58716
 +} // namespace ns3
 diff --git a/apps/ndn-consumer-ndnadc.hpp b/apps/ndn-consumer-ndnadc.hpp
 new file mode 100644
-index 0000000..37be3ad
+index 0000000..d9a78b9
 --- /dev/null
 +++ b/apps/ndn-consumer-ndnadc.hpp
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,83 @@
 +/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 +
 +#ifndef NDN_CONSUMER_NDNADC_H
@@ -1351,6 +1375,7 @@ index 0000000..37be3ad
 +  double m_alpha;
 +  bool m_useInjectedDelayRatio;
 +  bool m_useCwndComparison;
++  bool m_timeoutRateDecrease;
 +  TracedValue<double> m_cwnd;
 +  double m_slowStartThreshold;
 +  bool m_useModifiedSircInitialization;
@@ -1366,6 +1391,10 @@ index 0000000..37be3ad
 +  TracedValue<double> m_currentRate;
 +  TracedValue<double> m_delayRatio;
 +  TracedValue<uint32_t> m_inFlightTrace;
++  TracedValue<uint32_t> m_timeoutCount;
++  TracedValue<double> m_smoothedRttTrace;
++  TracedValue<double> m_softWindowThresholdTrace;
++  TracedValue<bool> m_softWindowActiveTrace;
 +};
 +
 +} // namespace ndn
@@ -1693,10 +1722,10 @@ index 0000000..4092242
 +}
 diff --git a/examples/ndn-ndnadc-small-scale.cpp b/examples/ndn-ndnadc-small-scale.cpp
 new file mode 100644
-index 0000000..9a106da
+index 0000000..90f04a6
 --- /dev/null
 +++ b/examples/ndn-ndnadc-small-scale.cpp
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,406 @@
 +/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 +/**
 + * Small-scale topology experiment from:
@@ -1723,6 +1752,7 @@ index 0000000..9a106da
 +#include <numeric>
 +#include <cmath>
 +#include <iomanip>
++#include <fstream>
 +
 +namespace ns3 {
 +
@@ -1739,6 +1769,80 @@ index 0000000..9a106da
 +
 +static ConsumerStats g_c1Stats;
 +static ConsumerStats g_c2Stats;
++static std::ofstream g_controlTrace;
++
++static void
++WriteTraceRow (uint32_t consumer, const std::string& metric, double oldValue,
++               double newValue, Ptr<ndn::App> app)
++{
++  DataRateValue baseRate;
++  DataRateValue upperRate;
++  DataRateValue maxBandwidth;
++  app->GetAttribute ("BaseRate", baseRate);
++  app->GetAttribute ("UpperRate", upperRate);
++  app->GetAttribute ("MaxBandwidth", maxBandwidth);
++  g_controlTrace << std::fixed << std::setprecision (6) << Simulator::Now ().GetSeconds ()
++                 << ',' << consumer << ',' << metric << ',' << oldValue << ',' << newValue
++                 << ',' << baseRate.Get ().GetBitRate () << ',' << upperRate.Get ().GetBitRate ()
++                 << ',' << maxBandwidth.Get ().GetBitRate () << '\n';
++}
++
++static void
++TraceCurrentRate (uint32_t consumer, Ptr<ndn::App> app, double oldValue, double newValue)
++{
++  WriteTraceRow (consumer, "current_rate_bps", oldValue, newValue, app);
++}
++
++static void
++TraceDelayRatio (uint32_t consumer, Ptr<ndn::App> app, double oldValue, double newValue)
++{
++  WriteTraceRow (consumer, "delay_ratio", oldValue, newValue, app);
++}
++
++static void
++TraceInFlight (uint32_t consumer, Ptr<ndn::App> app, uint32_t oldValue, uint32_t newValue)
++{
++  WriteTraceRow (consumer, "in_flight", oldValue, newValue, app);
++}
++
++static void
++TraceTimeouts (uint32_t consumer, Ptr<ndn::App> app, uint32_t oldValue, uint32_t newValue)
++{
++  WriteTraceRow (consumer, "timeout_count", oldValue, newValue, app);
++}
++
++static void
++TraceSmoothedRtt (uint32_t consumer, Ptr<ndn::App> app, double oldValue, double newValue)
++{
++  WriteTraceRow (consumer, "smoothed_rtt_s", oldValue, newValue, app);
++}
++
++static void
++TraceSoftWindowThreshold (uint32_t consumer, Ptr<ndn::App> app, double oldValue, double newValue)
++{
++  WriteTraceRow (consumer, "soft_window_threshold", oldValue, newValue, app);
++}
++
++static void
++TraceSoftWindowActive (uint32_t consumer, Ptr<ndn::App> app, bool oldValue, bool newValue)
++{
++  WriteTraceRow (consumer, "soft_window_active", oldValue ? 1.0 : 0.0,
++                 newValue ? 1.0 : 0.0, app);
++}
++
++static void
++TraceQueueDelay (uint32_t node, double oldValue, double newValue)
++{
++  g_controlTrace << std::fixed << std::setprecision (6) << Simulator::Now ().GetSeconds ()
++                 << ',' << node << ",queue_delay_s," << oldValue << ',' << newValue << ",,,\n";
++}
++
++static void
++TraceQueueLosses (uint32_t node, uint64_t oldValue, uint64_t newValue)
++{
++  g_controlTrace << std::fixed << std::setprecision (6) << Simulator::Now ().GetSeconds ()
++                 << ',' << node << ",queue_losses," << oldValue << ',' << newValue << ",,,\n";
++}
 +
 +static void
 +OnFirstDelay (ConsumerStats* stats, Ptr<ndn::App> app, uint32_t seq, Time delay, uint32_t retxCount, int32_t hopCount)
@@ -1782,6 +1886,8 @@ index 0000000..9a106da
 +  double dSoft = 0.9;
 +  double alpha = 0.8;
 +  double cbrFrequency = 200.0;
++  std::string traceFile;
++  bool timeoutRateDecrease = false;
 +  std::string scheme = "ndnADC"; // ndnADC, ndnADC-nosoft, ndnADC-cwnd, CBR, AIMD, PCON
 +
 +  CommandLine cmd;
@@ -1791,6 +1897,8 @@ index 0000000..9a106da
 +  cmd.AddValue ("alpha", "EWMA weight alpha", alpha);
 +  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, ndnADC-nosoft, ndnADC-cwnd, CBR, AIMD, PCON)", scheme);
 +  cmd.AddValue ("cbrFrequency", "CBR Interest frequency in packets per second", cbrFrequency);
++  cmd.AddValue ("traceFile", "Optional CSV path for ndnADC controller, queue and timeout diagnostics", traceFile);
++  cmd.AddValue ("timeoutRateDecrease", "Apply rate decrease on Interest timeout for A/B diagnosis", timeoutRateDecrease);
 +  cmd.Parse (argc, argv);
 +
 +  // Match the paper's RTO settings across the available comparison schemes.
@@ -1881,6 +1989,7 @@ index 0000000..9a106da
 +    adcHelper.SetAttribute ("Gamma", DoubleValue (gamma));
 +    adcHelper.SetAttribute ("Alpha", DoubleValue (alpha));
 +    adcHelper.SetAttribute ("UseCwndComparison", BooleanValue (scheme == "ndnADC-cwnd"));
++    adcHelper.SetAttribute ("TimeoutRateDecrease", BooleanValue (timeoutRateDecrease));
 +    if (scheme == "ndnADC-nosoft") {
 +      adcHelper.SetAttribute ("SoftWindowFactor", DoubleValue (1e9)); // Disable soft-window limit
 +    }
@@ -1926,6 +2035,48 @@ index 0000000..9a106da
 +    MakeBoundCallback (&OnFirstDelay, &g_c2Stats));
 +  c2Apps.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
 +    MakeBoundCallback (&OnLastDelay, &g_c2Stats));
++
++  if (!traceFile.empty ()) {
++    g_controlTrace.open (traceFile.c_str ());
++    g_controlTrace << "time_s,consumer_or_node,metric,old_value,new_value,base_rate_bps,upper_rate_bps,max_bandwidth_bps\n";
++    if (scheme == "ndnADC" || scheme == "ndnADC-nosoft" || scheme == "ndnADC-cwnd") {
++      BooleanValue appliedTimeoutRateDecrease;
++      c1Apps.Get (0)->GetAttribute ("TimeoutRateDecrease", appliedTimeoutRateDecrease);
++      g_controlTrace << "# timeoutRateDecrease=" << appliedTimeoutRateDecrease.Get () << '\n';
++    }
++    if (scheme == "ndnADC" || scheme == "ndnADC-nosoft" || scheme == "ndnADC-cwnd") {
++      for (const auto& entry : std::vector<std::pair<uint32_t, Ptr<Application>>> {
++             {1, c1Apps.Get (0)}, {2, c2Apps.Get (0)}}) {
++        Ptr<ndn::App> app = DynamicCast<ndn::App> (entry.second);
++        app->TraceConnectWithoutContext ("CurrentRate",
++          MakeBoundCallback (&TraceCurrentRate, entry.first, app));
++        app->TraceConnectWithoutContext ("DelayRatio",
++          MakeBoundCallback (&TraceDelayRatio, entry.first, app));
++        app->TraceConnectWithoutContext ("InFlight",
++          MakeBoundCallback (&TraceInFlight, entry.first, app));
++        app->TraceConnectWithoutContext ("TimeoutCount",
++          MakeBoundCallback (&TraceTimeouts, entry.first, app));
++        app->TraceConnectWithoutContext ("SmoothedRtt",
++          MakeBoundCallback (&TraceSmoothedRtt, entry.first, app));
++        app->TraceConnectWithoutContext ("SoftWindowThreshold",
++          MakeBoundCallback (&TraceSoftWindowThreshold, entry.first, app));
++        app->TraceConnectWithoutContext ("SoftWindowActive",
++          MakeBoundCallback (&TraceSoftWindowActive, entry.first, app));
++      }
++    }
++    for (uint32_t node = 0; node < nodes.GetN (); ++node) {
++      Ptr<WifiNetDevice> wifiDevice = DynamicCast<WifiNetDevice> (nodes.Get (node)->GetDevice (0));
++      Ptr<RegularWifiMac> wifiMac = wifiDevice == nullptr ? nullptr
++        : DynamicCast<RegularWifiMac> (wifiDevice->GetMac ());
++      Ptr<WifiMacQueue> queue = wifiMac == nullptr ? nullptr : wifiMac->GetTxopQueue (AC_BE);
++      if (queue != nullptr) {
++        queue->TraceConnectWithoutContext ("NdnAdcQueueDelay",
++          MakeBoundCallback (&TraceQueueDelay, node));
++        queue->TraceConnectWithoutContext ("NdnAdcLosses",
++          MakeBoundCallback (&TraceQueueLosses, node));
++      }
++    }
++  }
 +
 +  Simulator::Stop (Seconds (20.0));
 +  Simulator::Run ();

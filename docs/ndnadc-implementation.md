@@ -44,7 +44,7 @@ Status markers:
 - `[x]` Equation (25): soft-window rate reduction.
 - `[x]` Equation (26): Interest pacing interval.
 - `[x]` Consumer rate bounds `[0.1 * Rbase, 3 * Rup]`.
-- `[x]` In-flight accounting and timeout-driven reduction.
+- `[x]` In-flight accounting and retransmission timeout tracking. A separate timeout-triggered rate decrease is available only as a diagnostic option and is disabled by default.
 - `[x]` Atomic `CurrentRate` tracing after feedback and bounds are applied.
 - `[x]` Equations (28)-(29): optional `UseCwndComparison` mode applies the paper's modified window update, with `InitialCwnd` and `SlowStartThreshold` attributes. This mode replaces D2Con consumer control for the cwnd ablation.
 

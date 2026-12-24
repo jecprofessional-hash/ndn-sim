@@ -18,13 +18,13 @@ for path in sorted(RAW.glob('*.txt')):
     if len(rec)>1: records.append(rec)
 fields=sorted({k for r in records for k in r})
 with (BASE/'runs.csv').open('w',newline='') as f:
-    w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(records)
+    w=csv.DictWriter(f,fieldnames=fields,lineterminator='\n'); w.writeheader(); w.writerows(records)
 
 def stat_rows(groups, metric_keys, out):
     cols=['group','n']
     for key in metric_keys: cols += [key+'_mean',key+'_sd']
     with (BASE/out).open('w',newline='') as f:
-        w=csv.DictWriter(f,fieldnames=cols); w.writeheader()
+        w=csv.DictWriter(f,fieldnames=cols,lineterminator='\n'); w.writeheader()
         for group,rs in groups:
             row={'group':group,'n':len(rs)}
             for key in metric_keys:
@@ -55,7 +55,9 @@ stat_rows(comp,['throughput_total','full_delay_consumer_avg','last_delay_consume
 # Paper-scale runs available: 3 seeds ndnADC, one 40-node CBR200, and 3 seeds Jakes.
 mult=[r for r in records if 'aggregate_throughput_mbps' in r]
 mg=[]
-for label,prefix in [('ndnADC Nakagami','multi-nakagami_ndnADC_seed'),('CBR 200 Nakagami','multi-nakagami_CBR200'),('ndnADC Jakes','multi-jakes_ndnADC-Jakes')]:
+for label,prefix in [('ndnADC Nakagami','multi-nakagami_ndnADC_default_seed'),
+                     ('CBR 200 Nakagami','multi-nakagami_CBR200_default_seed'),
+                     ('ndnADC Jakes','multi-jakes_ndnADC_default_seed')]:
     mg.append((label,[r for r in mult if r['run'].startswith(prefix)]))
 stat_rows(mg,['aggregate_throughput_mbps'],'multi-node-comparisons.csv')
 print(f'{len(records)} captured successful runs; summaries written under {BASE}')
