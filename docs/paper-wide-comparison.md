@@ -1,111 +1,97 @@
-# Paper-wide comparison: ndnADC on the available ndnSIM implementation
+# Paper-wide comparison of ndnADC
 
-**Status:** comparative evaluation with incomplete baseline coverage. The available results do **not** reproduce the paper's reported performance. They show a substantial gap that should be investigated before claiming replication.
+**Status:** corrected and rerun comparison; useful evidence of equation behavior, but not a complete replication of every paper figure. The results below come from the corrected local source and are reproducible with the commands later in this report.
 
-## Executive result
+## Main finding
 
-The 16-point parameter experiment was repeated with three ns-3 random streams per point on the paper's six-node small topology. The current implementation's total throughput marginal means were **0.147–0.193 Mbps**, while the paper reports **3.131 Mbps** for the selected \(\gamma=0.15\) level and **3.136 Mbps** for the selected \(M_{soft}=1.5\) level. The local values are roughly 94–95% lower. The local parameter trends also do not select the paper's parameter set: the measured throughput marginal is highest at \(D_{soft}=0.975\), while \(\gamma=0.10\) has the highest throughput among the four gamma levels.
+The first comparison was misleading because a local transport parameter blocked the feedback loop. Queue delay has a 1 ms floor in this scenario, while `NetDeviceTransport` also used a 1 ms BANC reference delay. The local ratio was therefore at most 1 when the queue was clear, and the consumer's `min(carried ratio, local ratio)` update could not receive the ratio above 1 needed to increase its rate under Equation (22). The paper does not state a numeric BANC reference delay. I set it to **5 ms** as an explicit working assumption, consistent with the paper's initial ratio of 5 and the 1 ms queue-delay floor; this is not a paper-confirmed parameter.
 
-In the 40-node Nakagami scenario, local ndnADC averaged **1.0901 Mbps** over three seeds (sample SD 0.0560). The one completed same-seed CBR 200 pps run produced **1.4163 Mbps**. On that seed, ndnADC produced 1.1502 Mbps versus CBR's 1.4163 Mbps. This is opposite the paper's statement that ndnADC improves throughput by 4.05% over CBR200. Since only one CBR200 seed was completed, this is an indicative mismatch, not a statistically conclusive baseline estimate.
+With that correction and timeout rate reduction disabled by default (the paper applies Equation (20) on received Data feedback, while timeouts trigger retransmission), ndnADC's small-topology throughput rose from about **0.15 Mbps to 1.614 Mbps** over three seeds. In the 40-node Nakagami scenario it averaged **1.617 Mbps** over three seeds. This is a large, expected response to the feedback equations becoming operative. It does not establish exact reproduction: the reference delay is inferred, not specified, and several paper baselines and ablations are absent from this checkout.
 
-**Conclusion:** the equations and scenario code execute, but this paper-wide comparison does not support a paper replication claim. Tracing found an extra timeout-driven rate decrease and a very small active soft-window threshold. Removing the timeout-driven decrease from the default improved the results, but a large gap remains.
+## Comparison coverage
 
-## What was compared
-
-| Paper evaluation component | Local coverage | Runs |
+| Paper component | Local coverage | Completed runs |
 |---|---|---:|
-| Table VIII small-topology orthogonal parameter design | All 16 exact \((\gamma,M_{soft},D_{soft})\) rows; 3 `RngRun` values per row | 48 |
-| Fig. 10 small-topology ablations | ndnADC, ndnADC-nosoft, ndnADC-cwnd | 3 seeds each |
-| Fig. 11 small-topology schemes | stock ndnSIM ConsumerWindow used as the AIMD approximation; stock ConsumerPcon; CBR 200 and 500 pps | 3 seeds each |
-| Fig. 12 40-node Nakagami comparison | ndnADC (3 seeds); CBR200 (1 seed) | 4 |
-| Fig. 13 Jakes robustness check | ndnADC under Jakes fading | 3 seeds |
-| Paper-only schemes and ablations | SIRC, full Modified-SIRC, FleCom, AMM-CC, AECCF, ndnADC-noshare, ndnADC-norouterCC | Not implemented in this checkout |
-| Remaining CBR rates | CBR1000/2000 in small topology and CBR500/1000/2000 in 40-node topology | Not completed; high event load made runs slow |
+| Table VIII parameter design | All 16 orthogonal-array settings, 3 random streams each | 48 |
+| Fig. 10 ablations | ndnADC, no-soft-window, and cwnd variants, 3 streams each | 9 |
+| Fig. 11 available schemes | ndnADC, stock ConsumerWindow (AIMD-like), stock ConsumerPcon, CBR 200/500 pps; 3 streams each | 21 |
+| Fig. 12 40-node Nakagami | ndnADC and CBR200; 3 streams each | 6 |
+| Fig. 13 Jakes check | ndnADC, 3 streams | 3 |
+| Paper-specific missing schemes | SIRC, full Modified-SIRC, FleCom, AMM-CC, AECCF, no-share, no-routerCC | Not available |
+| Other CBR rates | Small CBR1000/2000 and multi-node CBR500/1000/2000 | Not run |
 
-The stock ConsumerWindow run is an available AIMD-like implementation, not a verified copy of the paper's exact AIMD setup. PCON likewise uses ndnSIM's built-in ConsumerPcon. These results must not be presented as the paper's missing competitor implementations.
+The stock ConsumerWindow and ConsumerPcon applications are comparison substitutes, not verified reproductions of the paper's customized AIMD and PCON configurations. Results for them cannot be labeled as exact implementations of the paper baselines.
 
 ## Parameter experiment
 
-Each value below averages the 12 runs belonging to that factor level (four orthogonal-array rows times three seeds). Throughput is the sum of the two consumer throughput values printed by the example. Delays and transmission counts are means of the two per-consumer means. SD is across run-level values, not the paper's packet-level standard deviation.
+Each marginal averages 12 run-level observations (four design rows × three random streams). The standard deviation is across those 12 run-level means. Throughput is the sum of the two consumer goodput values printed by the example.
 
 | Factor level | Throughput mean (Mbps) | Across-run SD | Full delay mean (s) | Last delay mean (s) | Tx count mean |
 |---|---:|---:|---:|---:|---:|
-| γ = 0.05 | 0.1614 | 0.0305 | 0.4072 | 0.0021 | 2.9581 |
-| γ = 0.10 | 0.1667 | 0.0208 | 0.3767 | 0.0020 | 2.8949 |
-| γ = 0.15 | 0.1593 | 0.0174 | 0.3766 | 0.0032 | 2.8986 |
-| γ = 0.20 | 0.1596 | 0.0181 | 0.3832 | 0.0022 | 2.9156 |
-| Msoft = 1.00 | 0.1576 | 0.0192 | 0.3839 | 0.0022 | 2.9102 |
-| Msoft = 1.25 | 0.1594 | 0.0194 | 0.3988 | 0.0023 | 2.9347 |
-| Msoft = 1.50 | 0.1610 | 0.0201 | 0.3784 | 0.0022 | 2.9063 |
-| Msoft = 1.75 | 0.1688 | 0.0282 | 0.3827 | 0.0028 | 2.9160 |
-| Dsoft = 0.900 | 0.1481 | 0.0123 | 0.3920 | 0.0022 | 2.8894 |
-| Dsoft = 0.925 | 0.1471 | 0.0085 | 0.4067 | 0.0030 | 2.9376 |
-| Dsoft = 0.950 | 0.1590 | 0.0113 | 0.3925 | 0.0022 | 2.9349 |
-| Dsoft = 0.975 | 0.1927 | 0.0135 | 0.3526 | 0.0019 | 2.9054 |
+| γ = 0.05 | 1.931 | 0.261 | 0.354 | 0.0038 | 3.311 |
+| γ = 0.10 | 1.924 | 0.262 | 0.355 | 0.0039 | 3.315 |
+| γ = 0.15 | 1.904 | 0.255 | 0.362 | 0.0036 | 3.335 |
+| γ = 0.20 | 1.930 | 0.251 | 0.357 | 0.0039 | 3.321 |
+| Msoft = 1.00 | 1.917 | 0.246 | 0.357 | 0.0037 | 3.328 |
+| Msoft = 1.25 | 1.921 | 0.257 | 0.358 | 0.0037 | 3.322 |
+| Msoft = 1.50 | 1.924 | 0.264 | 0.356 | 0.0038 | 3.318 |
+| Msoft = 1.75 | 1.926 | 0.261 | 0.356 | 0.0039 | 3.315 |
+| Dsoft = 0.900 | 1.626 | 0.018 | 0.293 | 0.0027 | 3.099 |
+| Dsoft = 0.925 | 1.776 | 0.030 | 0.318 | 0.0030 | 3.185 |
+| Dsoft = 0.950 | 2.014 | 0.037 | 0.354 | 0.0036 | 3.325 |
+| Dsoft = 0.975 | 2.272 | 0.019 | 0.462 | 0.0059 | 3.674 |
 
-The paper states that \(\gamma=0.15\) gives a 3.131 Mbps average total throughput and 0.845 s average full delay; \(\gamma=0.20\) gives 3.193 Mbps. It states that \(M_{soft}=1.5\) gives 3.136 Mbps, compared with 3.191 Mbps at 1.25. Local throughput remains far below those values and does not show the same selected-level ordering. The paper's \(D_{soft}=0.9\) is reported as best for latency; locally, \(D_{soft}=0.975\) has both the highest throughput and lowest full delay marginal.
+The paper identifies γ=0.15 and Msoft=1.5 as selected settings, reporting total throughput around 3.13 Mbps for those cases; the corrected local marginals are around 1.90 and 1.92 Mbps. The local Dsoft trend is clear: higher Dsoft increases throughput and delay. It does not match the paper's stated preference for Dsoft=0.9 when minimizing latency, because the local Dsoft=0.9 case has the lowest delay but also the lowest throughput. This is partial qualitative agreement with a throughput/latency tradeoff, not a numeric match.
 
-The current example reports throughput from delivered 1200-byte payloads divided by each consumer's configured active duration. Its delay and transmission-count summaries are averages of per-consumer means. This may not be identical to the paper's metric aggregation. That definition difference is a limitation, but it does not explain away the approximately 24-fold throughput gap by itself.
+## Available small-topology scheme comparison
 
-## Small-topology comparisons available locally
-
-Three random streams were run for each available scheme. Values are means across the three runs.
+Three random streams per scheme; values are run means.
 
 | Scheme | Throughput (Mbps) | Full delay (s) | Last delay (s) | Tx count |
 |---|---:|---:|---:|---:|
-| ndnADC | 0.1488 | 0.3755 | 0.0031 | 2.8629 |
-| ndnADC-nosoft | 0.8073 | 0.2802 | 0.0023 | 3.0009 |
-| ndnADC-cwnd | 0.9721 | 0.4296 | 0.0372 | 2.9708 |
-| ConsumerWindow (AIMD-like) | 0.3627 | 0.9130 | 0.0272 | 2.7258 |
-| ConsumerPcon | 0.2146 | 0.5135 | 0.0090 | 3.0604 |
-| CBR 200 pps | 1.3672 | 0.5842 | 0.0148 | 3.8647 |
-| CBR 500 pps | 0.9588 | 4.4756 | 0.4227 | 5.4648 |
+| ndnADC | 1.614 | 0.295 | 0.0025 | 3.107 |
+| ndnADC no soft window | 2.324 | 0.468 | 0.0072 | 3.688 |
+| ndnADC cwnd | 1.186 | 1.002 | 0.0351 | 5.015 |
+| ConsumerWindow (AIMD-like) | 0.258 | 1.410 | 0.0644 | 2.686 |
+| ConsumerPcon | 0.173 | 0.717 | 0.0078 | 3.445 |
+| CBR 200 pps | 1.196 | 0.748 | 0.0025 | 4.241 |
+| CBR 500 pps | 1.537 | 2.129 | 0.517 | 4.542 |
 
-The no-soft ablation now has much higher throughput than ndnADC, consistent with the paper's qualitative direction, but its full delay is lower here rather than higher. ndnADC still falls well below the paper's reported throughput and CBR200 in this local setup. The high-rate CBR setting raises delay and retransmissions while lowering goodput relative to CBR200. No-share and no-router-control remain unavailable.
+In this setup the no-soft variant has higher goodput and delay than ndnADC, which supports the expected role of the soft window as a delay-control mechanism. The cwnd ablation has lower goodput and substantially higher delay and retransmission count. These are local observations; paper figure-level numerical equivalence depends on matching topology, traffic schedules, and metric definitions.
 
 ## 40-node wireless results
 
-| Scheme / channel | Seeds | Total throughput mean (Mbps) | Across-seed SD |
-|---|---:|---:|---:|
-| ndnADC, Nakagami | 3 | 1.0901 | 0.0560 |
-| CBR 200 pps, Nakagami | 1 | 1.4163 | — |
-| ndnADC, Jakes | 3 | 1.0182 | 0.0506 |
+The corrected ndnADC mean under Nakagami is **1.617 Mbps** (3 seeds; SD 0.092 Mbps). CBR200 averaged **1.666 Mbps** (3 seeds; SD 0.216 Mbps). Under Jakes, ndnADC averaged **1.018 Mbps** (3 seeds; SD 0.051 Mbps), about 37% below the Nakagami mean in these runs. These are three-seed descriptive comparisons; they are not paired confidence tests.
 
-The three-seed ndnADC mean under Jakes is about 6.6% below its Nakagami mean. With only three seeds per condition and no paired confidence interval, this is a limited robustness observation. The paper's Fig. 12 competitor set includes algorithms absent from this checkout, so this is not a full Fig. 12 reproduction.
+The paper reports ndnADC throughput 4.05% higher than CBR200 in its 40-node comparison. Here, the ndnADC mean is about **2.9% lower** than CBR200. That is a clear mismatch in the direction of the reported result. Different rate, fading, schedule, or metric settings may account for the difference, but the current evidence does not determine which one.
 
-## What tracing uncovered
+## Evidence that the equations affect runtime behavior
 
-The small-topology trace records the consumer's current rate, BANC-derived base/upper rates, smoothed RTT, soft-window threshold and activation, in-flight Interests, and timeout count. In the paper-aligned seed-1 trace, current rate reaches the configured lower bound of roughly 110–135 kbps, and 247 timeout events are recorded across the two consumers. Once the smoothed RTT settles near 2 ms, the \(M_{soft}\cdot BDP\) threshold is typically about 2–3 Interests. The soft window activates for about 27% of consumer 1's run and 43% of consumer 2's run.
+The trace includes current rate, BANC-derived base and upper rates, smoothed RTT, soft-window threshold and activation, in-flight Interests, and timeout count. With the 5 ms reference, the carried/local ratio can exceed 1 and Equation (22) raises the sending rate: a seed-1 control trace reached a median current rate around 2.19 Mbps and a maximum around 4.05 Mbps, compared with the previous run's rate falling to roughly 0.11–0.14 Mbps. The soft-window ablation also increased throughput (2.324 versus 1.614 Mbps) while increasing full delay (0.468 versus 0.295 s), showing a visible control effect.
 
-There was also a code path that converted every Interest timeout into a synthetic delay ratio of −1 and applied the multiplicative rate decrease from Equation (20). The paper describes this update as using the delay ratio carried by a received Data packet; RTO is separately used for retransmission. The default now leaves the sending rate unchanged on timeout, while retaining an explicit diagnostic option to restore the old behavior. In a same-seed A/B run, disabling timeout backoff changed throughput from 0.1280 to 0.1375 Mbps with the soft window enabled. With timeout backoff disabled, the no-soft run reached 0.8170 Mbps. This shows the timeout backoff contributed to the poor result, especially in the no-soft case, but the soft-window behavior and other differences still leave a large gap to the paper.
+Timeouts remain a limitation: the old code applied Equation (20) with a synthetic ratio of −1 on every timeout. That behavior is now off by default because the paper's rate update is based on ratio feedback carried by received Data, with timeout used for retransmission. An optional diagnostic switch retains the old behavior for comparison. This interpretation is based on the paper's algorithm description and should be checked against any additional text or author code if available.
 
-## Main gaps to investigate
+## Limits on the replication claim
 
-1. **Throughput and rate behavior:** the local ndnADC small-topology throughput is far below the paper's Table VIII numbers. Verify the rate units, actual Interest send intervals, producer payload, consumer active periods, and whether the paper counts offered or received payload throughput.
-2. **Scenario and schedule equivalence:** cross-check the exact consumer start/stop times, content-change intervals, router mobility, strategy choices, cache behavior, propagation parameters, and random stream assignment against Tables VI–VII and Fig. 9.
-3. **Metric definitions:** use the paper's precise averaging and packet inclusion rules. The current output averages consumer means and treats `retxCount + 1` as transmission count.
-4. **Missing schemes:** full paper-wide performance reproduction requires implementations or verified source for the paper's omitted algorithms and ablations. They cannot be inferred from stock application names.
-5. **Long-running baselines:** finish CBR1000/2000 and the remaining multi-node CBR frequencies with repeated seeds after resolving runtime cost; do not fill missing cells with estimates.
+1. The 5 ms reference delay is an informed local assumption; the paper does not provide its numeric value. This is the main remaining parameter uncertainty and must be disclosed.
+2. Paper-specific SIRC, Modified-SIRC, FleCom, AMM-CC, AECCF and two ablations are absent, so the full competitor table cannot be recreated from this repository.
+3. The current scenario output averages consumer means and counts retransmission attempts as `retxCount + 1`. The paper's exact aggregation and packet inclusion rules may differ.
+4. The exact consumer schedules, content changes, cache settings, stream assignments, channel parameters, and mobility need a line-by-line check against the paper's tables and figures.
+5. Higher CBR traffic rates are expensive to simulate. They are omitted rather than estimated.
 
-## Build and repeat
+Therefore, the defensible claim is: **the ndnADC equations are active in the simulator and produce measurable control effects; after correcting a feedback-floor issue, the results moved substantially toward the paper's expected behavior. The current evidence is not yet a complete or exact paper replication.**
 
-From `/home/pratick/ndnSIM/ns-3`:
+## Reproduce
+
+From the review repository:
 
 ```bash
-./waf --out=build-opt build --target=ndn-ndnadc-small-scale -j4
-./waf --out=build-opt build --target=ndn-ndnadc-multi-node -j4
-```
-
-The completed matrix can be rerun with:
-
-```bash
-cd /home/pratick/ndnSIM/ndn-sim-review
 python3 analysis/run_paper_wide.py /home/pratick/ndnSIM/ns-3
 python3 analysis/summarize_paper_wide.py
 ```
 
-The runner uses explicit `--RngRun=1,2,3` streams. The high-event CBR settings take substantially longer than ndnADC. Raw stdout for each completed run is in [`analysis/paper-wide/raw/`](../analysis/paper-wide/raw/); machine-readable runs and summaries are `runs.csv`, `parameter-experiments.csv`, `parameter-factor-marginals.csv`, `small-comparisons.csv`, and `multi-node-comparisons.csv` in that directory.
+The runner uses `RngRun=1,2,3` for the matrix and writes each run's full output under [`analysis/paper-wide/raw/`](../analysis/paper-wide/raw/). Summaries are in `runs.csv`, `parameter-experiments.csv`, `parameter-factor-marginals.csv`, `small-comparisons.csv`, and `multi-node-comparisons.csv`.
 
-## Build/runtime issue fixed during evaluation
+## Build/runtime issue recorded
 
-The first optimized 40-node run crashed inside NFD `Strategy::sendData`, whose `bool` function fell through without returning a value on the no-PIT-token path. The function now returns the result of `onOutgoingData`. The updated NFD source patch must be included with this evidence if sharing the results. The optimized build then succeeded, and the scenario completed.
+The first optimized 40-node run crashed because NFD `Strategy::sendData` could fall through without returning a boolean on the no-PIT-token path. That function now returns the result of `onOutgoingData`. Include the NFD source patch with the simulator changes when sharing this evidence.

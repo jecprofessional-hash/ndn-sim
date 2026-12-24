@@ -5,13 +5,13 @@ Scheme: PCON (gamma=0.1500, Msoft=1.5000, Dsoft=0.9000)
 -----------------------------------------------------------------
 Metric                   | Consumer 1        | Consumer 2        | Total / Avg
 -----------------------------------------------------------------
-Data Packets Received    |               251 |               172 |         423
-Throughput (Mbps)        |            0.1205 |            0.0971 |      0.2176
-Full Delay Mean (s)      |            0.4210 |            0.4932 |      0.4571
-Full Delay Std (s)       |            0.6683 |            0.7079 |
-Last Delay Mean (s)      |            0.0166 |            0.0071 |      0.0118
-Last Delay Std (s)       |            0.0503 |            0.0134 |
-Transmission Count Mean  |            2.8765 |            3.0581 |      2.9673
-Transmission Count Std   |            1.5273 |            1.6030 |
+Data Packets Received    |               206 |               123 |         329
+Throughput (Mbps)        |            0.0989 |            0.0695 |      0.1683
+Full Delay Mean (s)      |            0.5084 |            0.5993 |      0.5539
+Full Delay Std (s)       |            0.8506 |            0.8802 |
+Last Delay Mean (s)      |            0.0143 |            0.0070 |      0.0107
+Last Delay Std (s)       |            0.0701 |            0.0313 |
+Transmission Count Mean  |            2.9417 |            3.2276 |      3.0847
+Transmission Count Std   |            1.6518 |            1.8546 |
 =================================================================
 

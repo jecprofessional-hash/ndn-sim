@@ -5,13 +5,13 @@ Scheme: AIMD (gamma=0.1500, Msoft=1.5000, Dsoft=0.9000)
 -----------------------------------------------------------------
 Metric                   | Consumer 1        | Consumer 2        | Total / Avg
 -----------------------------------------------------------------
-Data Packets Received    |               543 |               197 |         740
-Throughput (Mbps)        |            0.2606 |            0.1112 |      0.3719
-Full Delay Mean (s)      |            0.7185 |            1.1086 |      0.9135
-Full Delay Std (s)       |            1.0591 |            1.6138 |
-Last Delay Mean (s)      |            0.0398 |            0.0050 |      0.0224
-Last Delay Std (s)       |            0.0270 |            0.0087 |
-Transmission Count Mean  |            2.6483 |            2.8985 |      2.7734
-Transmission Count Std   |            0.9850 |            1.3209 |
+Data Packets Received    |               515 |                66 |         581
+Throughput (Mbps)        |            0.2472 |            0.0373 |      0.2845
+Full Delay Mean (s)      |            1.3137 |            2.8757 |      2.0947
+Full Delay Std (s)       |            2.4275 |            3.5307 |
+Last Delay Mean (s)      |            0.0263 |            0.0040 |      0.0152
+Last Delay Std (s)       |            0.0189 |            0.0109 |
+Transmission Count Mean  |            2.6718 |            3.4545 |      3.0632
+Transmission Count Std   |            1.1716 |            2.0014 |
 =================================================================
 

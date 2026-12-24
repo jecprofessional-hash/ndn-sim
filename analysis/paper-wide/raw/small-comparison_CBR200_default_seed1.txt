@@ -5,13 +5,13 @@ Scheme: CBR (gamma=0.1500, Msoft=1.5000, Dsoft=0.9000)
 -----------------------------------------------------------------
 Metric                   | Consumer 1        | Consumer 2        | Total / Avg
 -----------------------------------------------------------------
-Data Packets Received    |              1890 |               835 |        2725
-Throughput (Mbps)        |            0.9072 |            0.4715 |      1.3787
-Full Delay Mean (s)      |            0.3143 |            0.8485 |      0.5814
-Full Delay Std (s)       |            0.3769 |            1.1493 |
-Last Delay Mean (s)      |            0.0330 |            0.0024 |      0.0177
-Last Delay Std (s)       |            0.0657 |            0.0023 |
-Transmission Count Mean  |            3.0831 |            4.6240 |      3.8535
-Transmission Count Std   |            1.5150 |            3.6636 |
+Data Packets Received    |              1684 |               654 |        2338
+Throughput (Mbps)        |            0.8083 |            0.3693 |      1.1776
+Full Delay Mean (s)      |            0.3663 |            1.1608 |      0.7636
+Full Delay Std (s)       |            0.4979 |            1.5804 |
+Last Delay Mean (s)      |            0.0038 |            0.0017 |      0.0028
+Last Delay Std (s)       |            0.0093 |            0.0007 |
+Transmission Count Mean  |            3.3254 |            5.2905 |      4.3080
+Transmission Count Std   |            1.8605 |            4.6883 |
 =================================================================
 

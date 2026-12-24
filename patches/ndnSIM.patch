@@ -5,7 +5,7 @@ diff --git a/NFD b/NFD
 -Subproject commit 361b381b9b552ff3341aa160858bea1d470d2122
 +Subproject commit 361b381b9b552ff3341aa160858bea1d470d2122-dirty
 diff --git a/model/ndn-net-device-transport.cpp b/model/ndn-net-device-transport.cpp
-index ffa7a1f..20f96b5 100644
+index ffa7a1f..732bb5b 100644
 --- a/model/ndn-net-device-transport.cpp
 +++ b/model/ndn-net-device-transport.cpp
 @@ -28,12 +28,44 @@
@@ -68,7 +68,7 @@ index ffa7a1f..20f96b5 100644
 +  , m_bancNormalDelta(0.9)
 +  , m_bancRampTime(Seconds (1))
 +  , m_bancNeighborCount(1)
-+  , m_bancReferenceDelay(MilliSeconds (1))
++  , m_bancReferenceDelay(MilliSeconds (5))
 +  , m_bancIdleTimeout(Seconds (1))
 +  , m_bancDelayRatio(1.0)
 +  , m_bancMacAddress((static_cast<uint64_t>(node->GetId()) << 8) | netDevice->GetIfIndex())
