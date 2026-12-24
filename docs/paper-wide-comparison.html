@@ -1,0 +1,295 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@page { size: A4; margin: 18mm 17mm; }
+body { font-family: Liberation Sans, Arial, sans-serif; font-size: 10pt; line-height: 1.38; color: #20252b; }
+h1 { font-size: 19pt; color: #16324f; } h2 { font-size: 15pt; color: #174a70; margin-top: 20pt; }
+h3 { font-size: 12pt; color: #174a70; } table { border-collapse: collapse; width: 100%; font-size: 8.5pt; margin: 10pt 0; }
+th,td { border: 1px solid #9ba8b4; padding: 4px 6px; vertical-align: top; } th { background: #e7eef4; }
+code { font-family: Liberation Mono, monospace; font-size: 8.5pt; } pre { background: #f3f5f7; padding: 8px; white-space: pre-wrap; }
+a { color: #125782; text-decoration: none; }
+</style></head><body>
+<p><strong>Status:</strong> comparative evaluation with incomplete baseline coverage. The available results do <strong>not</strong> reproduce the paper's reported performance. They show a substantial gap that should be investigated before claiming replication.</p>
+<p style="font-size:19pt;font-weight:bold;color:#16324f;margin-top:0">Paper-wide ndnADC comparison</p>
+<h2>Executive result</h2>
+<p>The 16-point parameter experiment was repeated with three ns-3 random streams per point on the paper's six-node small topology. The current implementation's total throughput marginal means were around <strong>0.127–0.131 Mbps</strong>, while the paper reports <strong>3.131 Mbps</strong> for the selected (γ = 0.15) level and <strong>3.136 Mbps</strong> for the selected (Msoft = 1.5) level. The local values are roughly 96% lower. The local parameter trends also do not select the paper's parameter set: the measured throughput marginal is highest at (Msoft = 1.75), and the lowest mean full delay is at (γ = 0.10) and (Dsoft = 0.925), rather than the paper's selected values.</p>
+<p>In the 40-node Nakagami scenario, local ndnADC averaged <strong>0.9442 Mbps</strong> over three seeds (sample SD 0.0923). The one completed same-seed CBR 200 pps run produced <strong>1.4163 Mbps</strong>. On that seed, ndnADC produced 1.0507 Mbps versus CBR's 1.4163 Mbps. This is opposite the paper's statement that ndnADC improves throughput by 4.05% over CBR200. Since only one CBR200 seed was completed, this is an indicative mismatch, not a statistically conclusive baseline estimate.</p>
+<p><strong>Conclusion:</strong> the equations and scenario code execute, but this paper-wide comparison does not support a paper replication claim. The measured outcomes differ materially from the paper.</p>
+<h2>What was compared</h2>
+<table>
+<thead>
+<tr>
+<th>Paper evaluation component</th>
+<th>Local coverage</th>
+<th align="right">Runs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Table VIII small-topology orthogonal parameter design</td>
+<td>All 16 exact ((\gamma,Msoft,Dsoft)) rows; 3 <code>RngRun</code> values per row</td>
+<td align="right">48</td>
+</tr>
+<tr>
+<td>Fig. 10 small-topology ablations</td>
+<td>ndnADC, ndnADC-nosoft, ndnADC-cwnd</td>
+<td align="right">3 seeds each</td>
+</tr>
+<tr>
+<td>Fig. 11 small-topology schemes</td>
+<td>stock ndnSIM ConsumerWindow used as the AIMD approximation; stock ConsumerPcon; CBR 200 and 500 pps</td>
+<td align="right">3 seeds each</td>
+</tr>
+<tr>
+<td>Fig. 12 40-node Nakagami comparison</td>
+<td>ndnADC (3 seeds); CBR200 (1 seed)</td>
+<td align="right">4</td>
+</tr>
+<tr>
+<td>Fig. 13 Jakes robustness check</td>
+<td>ndnADC under Jakes fading</td>
+<td align="right">3 seeds</td>
+</tr>
+<tr>
+<td>Paper-only schemes and ablations</td>
+<td>SIRC, full Modified-SIRC, FleCom, AMM-CC, AECCF, ndnADC-noshare, ndnADC-norouterCC</td>
+<td align="right">Not implemented in this checkout</td>
+</tr>
+<tr>
+<td>Remaining CBR rates</td>
+<td>CBR1000/2000 in small topology and CBR500/1000/2000 in 40-node topology</td>
+<td align="right">Not completed; high event load made runs slow</td>
+</tr>
+</tbody>
+</table>
+<p>The stock ConsumerWindow run is an available AIMD-like implementation, not a verified copy of the paper's exact AIMD setup. PCON likewise uses ndnSIM's built-in ConsumerPcon. These results must not be presented as the paper's missing competitor implementations.</p>
+<h2>Parameter experiment</h2>
+<p>Each value below averages the 12 runs belonging to that factor level (four orthogonal-array rows times three seeds). Throughput is the sum of the two consumer throughput values printed by the example. Delays and transmission counts are means of the two per-consumer means. SD is across run-level values, not the paper's packet-level standard deviation.</p>
+<table>
+<thead>
+<tr>
+<th>Factor level</th>
+<th align="right">Throughput mean (Mbps)</th>
+<th align="right">Across-run SD</th>
+<th align="right">Full delay mean (s)</th>
+<th align="right">Last delay mean (s)</th>
+<th align="right">Tx count mean</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>γ = 0.05</td>
+<td align="right">0.1288</td>
+<td align="right">0.0074</td>
+<td align="right">0.4623</td>
+<td align="right">0.0035</td>
+<td align="right">2.9376</td>
+</tr>
+<tr>
+<td>γ = 0.10</td>
+<td align="right">0.1307</td>
+<td align="right">0.0067</td>
+<td align="right">0.4337</td>
+<td align="right">0.0022</td>
+<td align="right">2.9221</td>
+</tr>
+<tr>
+<td>γ = 0.15</td>
+<td align="right">0.1270</td>
+<td align="right">0.0056</td>
+<td align="right">0.4906</td>
+<td align="right">0.0019</td>
+<td align="right">2.9947</td>
+</tr>
+<tr>
+<td>γ = 0.20</td>
+<td align="right">0.1284</td>
+<td align="right">0.0058</td>
+<td align="right">0.4852</td>
+<td align="right">0.0028</td>
+<td align="right">2.9660</td>
+</tr>
+<tr>
+<td>Msoft = 1.00</td>
+<td align="right">0.1254</td>
+<td align="right">0.0063</td>
+<td align="right">0.4873</td>
+<td align="right">0.0035</td>
+<td align="right">2.9803</td>
+</tr>
+<tr>
+<td>Msoft = 1.25</td>
+<td align="right">0.1297</td>
+<td align="right">0.0060</td>
+<td align="right">0.4566</td>
+<td align="right">0.0022</td>
+<td align="right">2.9544</td>
+</tr>
+<tr>
+<td>Msoft = 1.50</td>
+<td align="right">0.1288</td>
+<td align="right">0.0063</td>
+<td align="right">0.4594</td>
+<td align="right">0.0025</td>
+<td align="right">2.9484</td>
+</tr>
+<tr>
+<td>Msoft = 1.75</td>
+<td align="right">0.1309</td>
+<td align="right">0.0062</td>
+<td align="right">0.4684</td>
+<td align="right">0.0022</td>
+<td align="right">2.9373</td>
+</tr>
+<tr>
+<td>Dsoft = 0.900</td>
+<td align="right">0.1251</td>
+<td align="right">0.0047</td>
+<td align="right">0.4891</td>
+<td align="right">0.0034</td>
+<td align="right">2.9866</td>
+</tr>
+<tr>
+<td>Dsoft = 0.925</td>
+<td align="right">0.1297</td>
+<td align="right">0.0057</td>
+<td align="right">0.4518</td>
+<td align="right">0.0020</td>
+<td align="right">2.9356</td>
+</tr>
+<tr>
+<td>Dsoft = 0.950</td>
+<td align="right">0.1306</td>
+<td align="right">0.0060</td>
+<td align="right">0.4599</td>
+<td align="right">0.0024</td>
+<td align="right">2.9385</td>
+</tr>
+<tr>
+<td>Dsoft = 0.975</td>
+<td align="right">0.1296</td>
+<td align="right">0.0079</td>
+<td align="right">0.4709</td>
+<td align="right">0.0026</td>
+<td align="right">2.9598</td>
+</tr>
+</tbody>
+</table>
+<p>The paper states that (γ = 0.15) gives a 3.131 Mbps average total throughput and 0.845 s average full delay; (γ = 0.20) gives 3.193 Mbps. It states that (Msoft = 1.5) gives 3.136 Mbps, compared with 3.191 Mbps at 1.25. The local throughput values are not close to these values and do not show the same selected-level ordering. The paper's (Dsoft = 0.9) is reported as best for latency; the local lowest marginal full delay is at 0.925.</p>
+<p>The current example reports throughput from delivered 1200-byte payloads divided by each consumer's configured active duration. Its delay and transmission-count summaries are averages of per-consumer means. This may not be identical to the paper's metric aggregation. That definition difference is a limitation, but it does not explain away the approximately 24-fold throughput gap by itself.</p>
+<h2>Small-topology comparisons available locally</h2>
+<p>Three random streams were run for each available scheme. Values are means across the three runs.</p>
+<table>
+<thead>
+<tr>
+<th>Scheme</th>
+<th align="right">Throughput (Mbps)</th>
+<th align="right">Full delay (s)</th>
+<th align="right">Last delay (s)</th>
+<th align="right">Tx count</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ndnADC</td>
+<td align="right">0.1231</td>
+<td align="right">0.4872</td>
+<td align="right">0.0019</td>
+<td align="right">3.0117</td>
+</tr>
+<tr>
+<td>ndnADC-nosoft</td>
+<td align="right">0.1297</td>
+<td align="right">0.4837</td>
+<td align="right">0.0023</td>
+<td align="right">3.0151</td>
+</tr>
+<tr>
+<td>ndnADC-cwnd</td>
+<td align="right">0.9721</td>
+<td align="right">0.4296</td>
+<td align="right">0.0372</td>
+<td align="right">2.9708</td>
+</tr>
+<tr>
+<td>ConsumerWindow (AIMD-like)</td>
+<td align="right">0.3627</td>
+<td align="right">0.9130</td>
+<td align="right">0.0272</td>
+<td align="right">2.7258</td>
+</tr>
+<tr>
+<td>ConsumerPcon</td>
+<td align="right">0.2146</td>
+<td align="right">0.5135</td>
+<td align="right">0.0090</td>
+<td align="right">3.0604</td>
+</tr>
+<tr>
+<td>CBR 200 pps</td>
+<td align="right">1.3672</td>
+<td align="right">0.5842</td>
+<td align="right">0.0148</td>
+<td align="right">3.8647</td>
+</tr>
+<tr>
+<td>CBR 500 pps</td>
+<td align="right">0.9588</td>
+<td align="right">4.4756</td>
+<td align="right">0.4227</td>
+<td align="right">5.4648</td>
+</tr>
+</tbody>
+</table>
+<p>This local small-topology result does not match the paper's qualitative claim that ndnADC is the leading scheme. It also shows that the high-rate CBR setting raises delay and retransmissions while lowering goodput relative to CBR200 in this local setup. ndnADC-nosoft is only a partial ablation; no-share and no-router-control were unavailable.</p>
+<h2>40-node wireless results</h2>
+<table>
+<thead>
+<tr>
+<th>Scheme / channel</th>
+<th align="right">Seeds</th>
+<th align="right">Total throughput mean (Mbps)</th>
+<th align="right">Across-seed SD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ndnADC, Nakagami</td>
+<td align="right">3</td>
+<td align="right">0.9442</td>
+<td align="right">0.0923</td>
+</tr>
+<tr>
+<td>CBR 200 pps, Nakagami</td>
+<td align="right">1</td>
+<td align="right">1.4163</td>
+<td align="right">—</td>
+</tr>
+<tr>
+<td>ndnADC, Jakes</td>
+<td align="right">3</td>
+<td align="right">0.9323</td>
+<td align="right">0.1238</td>
+</tr>
+</tbody>
+</table>
+<p>The three-seed ndnADC mean under Jakes is about 1.3% below its Nakagami mean. With only three seeds per condition and no paired confidence interval, this is a limited robustness observation. The paper's Fig. 12 competitor set includes algorithms absent from this checkout, so this is not a full Fig. 12 reproduction.</p>
+<h2>Main gaps to investigate</h2>
+<ol>
+<li><strong>Throughput and rate behavior:</strong> the local ndnADC small-topology throughput is far below the paper's Table VIII numbers. Verify the rate units, actual Interest send intervals, producer payload, consumer active periods, and whether the paper counts offered or received payload throughput.</li>
+<li><strong>Scenario and schedule equivalence:</strong> cross-check the exact consumer start/stop times, content-change intervals, router mobility, strategy choices, cache behavior, propagation parameters, and random stream assignment against Tables VI–VII and Fig. 9.</li>
+<li><strong>Metric definitions:</strong> use the paper's precise averaging and packet inclusion rules. The current output averages consumer means and treats <code>retxCount + 1</code> as transmission count.</li>
+<li><strong>Missing schemes:</strong> full paper-wide performance reproduction requires implementations or verified source for the paper's omitted algorithms and ablations. They cannot be inferred from stock application names.</li>
+<li><strong>Long-running baselines:</strong> finish CBR1000/2000 and the remaining multi-node CBR frequencies with repeated seeds after resolving runtime cost; do not fill missing cells with estimates.</li>
+</ol>
+<h2>Build and repeat</h2>
+<p>From <code>/home/pratick/ndnSIM/ns-3</code>:</p>
+<pre><code class="language-bash">./waf --out=build-opt build --target=ndn-ndnadc-small-scale -j4
+./waf --out=build-opt build --target=ndn-ndnadc-multi-node -j4
+</code></pre>
+<p>The completed matrix can be rerun with:</p>
+<pre><code class="language-bash">cd /home/pratick/ndnSIM/ndn-sim-review
+python3 analysis/run_paper_wide.py /home/pratick/ndnSIM/ns-3
+python3 analysis/summarize_paper_wide.py
+</code></pre>
+<p>The runner uses explicit <code>--RngRun=1,2,3</code> streams. The high-event CBR settings take substantially longer than ndnADC. Raw stdout for each completed run is in <a href="../analysis/paper-wide/raw/"><code>analysis/paper-wide/raw/</code></a>; machine-readable runs and summaries are <code>runs.csv</code>, <code>parameter-experiments.csv</code>, <code>parameter-factor-marginals.csv</code>, <code>small-comparisons.csv</code>, and <code>multi-node-comparisons.csv</code> in that directory.</p>
+<h2>Build/runtime issue fixed during evaluation</h2>
+<p>The first optimized 40-node run crashed inside NFD <code>Strategy::sendData</code>, whose <code>bool</code> function fell through without returning a value on the no-PIT-token path. The function now returns the result of <code>onOutgoingData</code>. The updated NFD source patch must be included with this evidence if sharing the results. The optimized build then succeeded, and the scenario completed.</p></body></html>

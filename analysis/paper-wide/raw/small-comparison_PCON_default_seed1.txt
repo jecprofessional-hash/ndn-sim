@@ -1,0 +1,17 @@
+$ /home/pratick/ndnSIM/ns-3/build-opt/src/ndnSIM/examples/ns3.35-ndn-ndnadc-small-scale-optimized --scheme=PCON --RngRun=1
+
+================ EXPERIMENTAL EVALUATION RESULTS ================
+Scheme: PCON (gamma=0.1500, Msoft=1.5000, Dsoft=0.9000)
+-----------------------------------------------------------------
+Metric                   | Consumer 1        | Consumer 2        | Total / Avg
+-----------------------------------------------------------------
+Data Packets Received    |               275 |               149 |         424
+Throughput (Mbps)        |            0.1320 |            0.0841 |      0.2161
+Full Delay Mean (s)      |            0.4125 |            0.8075 |      0.6100
+Full Delay Std (s)       |            0.5930 |            1.3341 |
+Last Delay Mean (s)      |            0.0117 |            0.0040 |      0.0079
+Last Delay Std (s)       |            0.0090 |            0.0046 |
+Transmission Count Mean  |            2.8400 |            3.6107 |      3.2254
+Transmission Count Std   |            1.2599 |            2.9654 |
+=================================================================
+

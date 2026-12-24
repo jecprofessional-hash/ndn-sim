@@ -1,0 +1,17 @@
+$ /home/pratick/ndnSIM/ns-3/build-opt/src/ndnSIM/examples/ns3.35-ndn-ndnadc-small-scale-optimized --gamma=0.1 --mSoft=1.25 --dSoft=0.9 --scheme=ndnADC --RngRun=1
+
+================ EXPERIMENTAL EVALUATION RESULTS ================
+Scheme: ndnADC (gamma=0.1000, Msoft=1.2500, Dsoft=0.9000)
+-----------------------------------------------------------------
+Metric                   | Consumer 1        | Consumer 2        | Total / Avg
+-----------------------------------------------------------------
+Data Packets Received    |               136 |                99 |         235
+Throughput (Mbps)        |            0.0653 |            0.0559 |      0.1212
+Full Delay Mean (s)      |            0.3962 |            0.5788 |      0.4875
+Full Delay Std (s)       |            0.7694 |            0.8421 |
+Last Delay Mean (s)      |            0.0022 |            0.0015 |      0.0019
+Last Delay Std (s)       |            0.0018 |            0.0012 |
+Transmission Count Mean  |            2.8456 |            3.2424 |      3.0440
+Transmission Count Std   |            1.6772 |            1.7733 |
+=================================================================
+

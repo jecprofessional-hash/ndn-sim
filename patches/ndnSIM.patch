@@ -1,3 +1,9 @@
+diff --git a/NFD b/NFD
+--- a/NFD
++++ b/NFD
+@@ -1 +1 @@
+-Subproject commit 361b381b9b552ff3341aa160858bea1d470d2122
++Subproject commit 361b381b9b552ff3341aa160858bea1d470d2122-dirty
 diff --git a/model/ndn-net-device-transport.cpp b/model/ndn-net-device-transport.cpp
 index ffa7a1f..20f96b5 100644
 --- a/model/ndn-net-device-transport.cpp
@@ -813,6 +819,12 @@ index d3c26ac..27b2ead 100644
  
 -#endif // NDN_NULL_TRANSPORT_HPP
 +#endif // NDN_NET_DEVICE_TRANSPORT_HPP
+diff --git a/ndn-cxx b/ndn-cxx
+--- a/ndn-cxx
++++ b/ndn-cxx
+@@ -1 +1 @@
+-Subproject commit 2b51e5796415b5d41fe268b35250b9453f16d3d6
++Subproject commit 2b51e5796415b5d41fe268b35250b9453f16d3d6-dirty
 diff --git a/wscript b/wscript
 index 1dbb9f4..8b0697b 100644
 --- a/wscript
@@ -1362,10 +1374,10 @@ index 0000000..37be3ad
 +#endif // NDN_CONSUMER_NDNADC_H
 diff --git a/examples/ndn-ndnadc-multi-node.cpp b/examples/ndn-ndnadc-multi-node.cpp
 new file mode 100644
-index 0000000..926f164
+index 0000000..4092242
 --- /dev/null
 +++ b/examples/ndn-ndnadc-multi-node.cpp
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,313 @@
 +/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 +/**
 + * Multi-node mobile topology experiment from:
@@ -1446,9 +1458,18 @@ index 0000000..926f164
 +main (int argc, char* argv[])
 +{
 +  std::string scheme = "ndnADC";
++  double cbrFrequency = 200.0;
++  std::string fadingModel = "nakagami";
 +  CommandLine cmd;
-+  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, CBR)", scheme);
++  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, CBR, AIMD, PCON)", scheme);
++  cmd.AddValue ("cbrFrequency", "CBR Interest frequency in packets per second", cbrFrequency);
++  cmd.AddValue ("fadingModel", "Small-scale fading model (nakagami, jakes)", fadingModel);
 +  cmd.Parse (argc, argv);
++
++  // The paper uses the same constrained adaptive RTO for every scheme.
++  Config::SetDefault ("ns3::ndn::RttEstimator::MaxMultiplier", UintegerValue (2));
++  Config::SetDefault ("ns3::ndn::RttEstimator::MinRTO", TimeValue (MilliSeconds (200)));
++  Config::SetDefault ("ns3::ndn::RttEstimator::MaxRTO", TimeValue (Seconds (200)));
 +
 +  Config::SetDefault ("ns3::WifiRemoteStationManager::RtsCtsThreshold", UintegerValue (200));
 +  Config::SetDefault ("ns3::WifiRemoteStationManager::FragmentationThreshold", UintegerValue (2200));
@@ -1466,7 +1487,15 @@ index 0000000..926f164
 +  YansWifiChannelHelper channel;
 +  channel.SetPropagationDelay ("ns3::ConstantSpeedPropagationDelayModel");
 +  channel.AddPropagationLoss ("ns3::ThreeLogDistancePropagationLossModel");
-+  channel.AddPropagationLoss ("ns3::NakagamiPropagationLossModel");
++  if (fadingModel == "nakagami") {
++    channel.AddPropagationLoss ("ns3::NakagamiPropagationLossModel");
++  }
++  else if (fadingModel == "jakes") {
++    channel.AddPropagationLoss ("ns3::JakesPropagationLossModel");
++  }
++  else {
++    NS_FATAL_ERROR ("Unsupported fadingModel: " << fadingModel);
++  }
 +
 +  YansWifiPhyHelper phy;
 +  phy.SetChannel (channel.Create ());
@@ -1578,10 +1607,10 @@ index 0000000..926f164
 +        app.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
 +          MakeBoundCallback (&OnLastDelay, cs.consumerId));
 +      }
-+      else {
++      else if (scheme == "CBR") {
 +        ndn::AppHelper cbrHelper ("ns3::ndn::ConsumerCbr");
 +        cbrHelper.SetPrefix (iv.second);
-+        cbrHelper.SetAttribute ("Frequency", DoubleValue (200.0));
++        cbrHelper.SetAttribute ("Frequency", DoubleValue (cbrFrequency));
 +
 +        ApplicationContainer app = cbrHelper.Install (nodes.Get (cs.nodeIndex));
 +        app.Start (Seconds (curStart));
@@ -1591,6 +1620,26 @@ index 0000000..926f164
 +          MakeBoundCallback (&OnFirstDelay, cs.consumerId));
 +        app.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
 +          MakeBoundCallback (&OnLastDelay, cs.consumerId));
++      }
++      else if (scheme == "AIMD" || scheme == "PCON") {
++        ndn::AppHelper windowHelper (scheme == "AIMD"
++                                       ? "ns3::ndn::ConsumerWindow"
++                                       : "ns3::ndn::ConsumerPcon");
++        windowHelper.SetPrefix (iv.second);
++        windowHelper.SetAttribute ("Window", UintegerValue (1));
++        windowHelper.SetAttribute ("PayloadSize", UintegerValue (1200));
++
++        ApplicationContainer app = windowHelper.Install (nodes.Get (cs.nodeIndex));
++        app.Start (Seconds (curStart));
++        app.Stop (Seconds (iv.first));
++
++        app.Get (0)->TraceConnectWithoutContext ("FirstInterestDataDelay",
++          MakeBoundCallback (&OnFirstDelay, cs.consumerId));
++        app.Get (0)->TraceConnectWithoutContext ("LastRetransmittedInterestDataDelay",
++          MakeBoundCallback (&OnLastDelay, cs.consumerId));
++      }
++      else {
++        NS_FATAL_ERROR ("Unsupported scheme: " << scheme);
 +      }
 +
 +      curStart = iv.first;
@@ -1602,7 +1651,8 @@ index 0000000..926f164
 +
 +  std::cout << std::fixed << std::setprecision (4);
 +  std::cout << "\n================ MULTI-NODE EVALUATION RESULTS ================\n";
-+  std::cout << "Scheme: " << scheme << " (40 nodes, 10s simulation duration)\n";
++  std::cout << "Scheme: " << scheme << " (40 nodes, 10s simulation duration, CBR="
++            << cbrFrequency << " pps, fading=" << fadingModel << ")\n";
 +  std::cout << "--------------------------------------------------------------------------------------------------\n";
 +  std::cout << "Consumer | Packets | Throughput(Mbps) | Full Delay (s) | Last Delay (s) | Tx Count Mean\n";
 +  std::cout << "--------------------------------------------------------------------------------------------------\n";
@@ -1643,10 +1693,10 @@ index 0000000..926f164
 +}
 diff --git a/examples/ndn-ndnadc-small-scale.cpp b/examples/ndn-ndnadc-small-scale.cpp
 new file mode 100644
-index 0000000..762c313
+index 0000000..9a106da
 --- /dev/null
 +++ b/examples/ndn-ndnadc-small-scale.cpp
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,284 @@
 +/* -*- Mode:C++; c-file-style:"gnu"; indent-tabs-mode:nil; -*- */
 +/**
 + * Small-scale topology experiment from:
@@ -1731,15 +1781,22 @@ index 0000000..762c313
 +  double mSoft = 1.5;
 +  double dSoft = 0.9;
 +  double alpha = 0.8;
-+  std::string scheme = "ndnADC"; // ndnADC, ndnADC-nosoft, CBR, AIMD
++  double cbrFrequency = 200.0;
++  std::string scheme = "ndnADC"; // ndnADC, ndnADC-nosoft, ndnADC-cwnd, CBR, AIMD, PCON
 +
 +  CommandLine cmd;
 +  cmd.AddValue ("gamma", "Conservatism factor gamma", gamma);
 +  cmd.AddValue ("mSoft", "Soft window factor Msoft", mSoft);
 +  cmd.AddValue ("dSoft", "Soft window decrease Dsoft", dSoft);
 +  cmd.AddValue ("alpha", "EWMA weight alpha", alpha);
-+  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, ndnADC-nosoft, CBR, AIMD)", scheme);
++  cmd.AddValue ("scheme", "Congestion control scheme (ndnADC, ndnADC-nosoft, ndnADC-cwnd, CBR, AIMD, PCON)", scheme);
++  cmd.AddValue ("cbrFrequency", "CBR Interest frequency in packets per second", cbrFrequency);
 +  cmd.Parse (argc, argv);
++
++  // Match the paper's RTO settings across the available comparison schemes.
++  Config::SetDefault ("ns3::ndn::RttEstimator::MaxMultiplier", UintegerValue (2));
++  Config::SetDefault ("ns3::ndn::RttEstimator::MinRTO", TimeValue (MilliSeconds (200)));
++  Config::SetDefault ("ns3::ndn::RttEstimator::MaxRTO", TimeValue (Seconds (200)));
 +
 +  // Table VI configurations
 +  Config::SetDefault ("ns3::WifiRemoteStationManager::RtsCtsThreshold", UintegerValue (200));
@@ -1813,7 +1870,7 @@ index 0000000..762c313
 +  g_c2Stats.startTime = Seconds (3);
 +  g_c2Stats.stopTime = Seconds (20);
 +
-+  if (scheme == "ndnADC" || scheme == "ndnADC-nosoft") {
++  if (scheme == "ndnADC" || scheme == "ndnADC-nosoft" || scheme == "ndnADC-cwnd") {
 +    ndn::AppHelper adcHelper ("ns3::ndn::ConsumerNdnAdc");
 +    adcHelper.SetPrefix ("/prefix");
 +    adcHelper.SetAttribute ("InitialRate", DataRateValue (DataRate ("1Mbps")));
@@ -1823,6 +1880,7 @@ index 0000000..762c313
 +    adcHelper.SetAttribute ("DataSize", UintegerValue (1200));
 +    adcHelper.SetAttribute ("Gamma", DoubleValue (gamma));
 +    adcHelper.SetAttribute ("Alpha", DoubleValue (alpha));
++    adcHelper.SetAttribute ("UseCwndComparison", BooleanValue (scheme == "ndnADC-cwnd"));
 +    if (scheme == "ndnADC-nosoft") {
 +      adcHelper.SetAttribute ("SoftWindowFactor", DoubleValue (1e9)); // Disable soft-window limit
 +    }
@@ -1837,15 +1895,22 @@ index 0000000..762c313
 +  else if (scheme == "CBR") {
 +    ndn::AppHelper cbrHelper ("ns3::ndn::ConsumerCbr");
 +    cbrHelper.SetPrefix ("/prefix");
-+    cbrHelper.SetAttribute ("Frequency", DoubleValue (200.0)); // 200 pps
++    cbrHelper.SetAttribute ("Frequency", DoubleValue (cbrFrequency));
 +    c1Apps = cbrHelper.Install (nodes.Get (0));
 +    c2Apps = cbrHelper.Install (nodes.Get (1));
 +  }
-+  else if (scheme == "AIMD") {
-+    ndn::AppHelper aimdHelper ("ns3::ndn::ConsumerWindow");
-+    aimdHelper.SetPrefix ("/prefix");
-+    c1Apps = aimdHelper.Install (nodes.Get (0));
-+    c2Apps = aimdHelper.Install (nodes.Get (1));
++  else if (scheme == "AIMD" || scheme == "PCON") {
++    ndn::AppHelper windowHelper (scheme == "AIMD"
++                                   ? "ns3::ndn::ConsumerWindow"
++                                   : "ns3::ndn::ConsumerPcon");
++    windowHelper.SetPrefix ("/prefix");
++    windowHelper.SetAttribute ("Window", UintegerValue (1));
++    windowHelper.SetAttribute ("PayloadSize", UintegerValue (1200));
++    c1Apps = windowHelper.Install (nodes.Get (0));
++    c2Apps = windowHelper.Install (nodes.Get (1));
++  }
++  else {
++    NS_FATAL_ERROR ("Unsupported scheme: " << scheme);
 +  }
 +
 +  c1Apps.Start (Seconds (0));

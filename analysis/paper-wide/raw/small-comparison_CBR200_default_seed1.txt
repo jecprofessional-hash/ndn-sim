@@ -1,0 +1,17 @@
+$ /home/pratick/ndnSIM/ns-3/build-opt/src/ndnSIM/examples/ns3.35-ndn-ndnadc-small-scale-optimized --scheme=CBR --cbrFrequency=200 --RngRun=1
+
+================ EXPERIMENTAL EVALUATION RESULTS ================
+Scheme: CBR (gamma=0.1500, Msoft=1.5000, Dsoft=0.9000)
+-----------------------------------------------------------------
+Metric                   | Consumer 1        | Consumer 2        | Total / Avg
+-----------------------------------------------------------------
+Data Packets Received    |              1890 |               835 |        2725
+Throughput (Mbps)        |            0.9072 |            0.4715 |      1.3787
+Full Delay Mean (s)      |            0.3143 |            0.8485 |      0.5814
+Full Delay Std (s)       |            0.3769 |            1.1493 |
+Last Delay Mean (s)      |            0.0330 |            0.0024 |      0.0177
+Last Delay Std (s)       |            0.0657 |            0.0023 |
+Transmission Count Mean  |            3.0831 |            4.6240 |      3.8535
+Transmission Count Std   |            1.5150 |            3.6636 |
+=================================================================
+

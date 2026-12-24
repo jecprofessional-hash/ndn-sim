@@ -1,0 +1,17 @@
+$ /home/pratick/ndnSIM/ns-3/build-opt/src/ndnSIM/examples/ns3.35-ndn-ndnadc-small-scale-optimized --scheme=AIMD --RngRun=3
+
+================ EXPERIMENTAL EVALUATION RESULTS ================
+Scheme: AIMD (gamma=0.1500, Msoft=1.5000, Dsoft=0.9000)
+-----------------------------------------------------------------
+Metric                   | Consumer 1        | Consumer 2        | Total / Avg
+-----------------------------------------------------------------
+Data Packets Received    |               461 |               153 |         614
+Throughput (Mbps)        |            0.2213 |            0.0864 |      0.3077
+Full Delay Mean (s)      |            0.8466 |            1.0617 |      0.9542
+Full Delay Std (s)       |            1.2518 |            1.8920 |
+Last Delay Mean (s)      |            0.0428 |            0.0307 |      0.0368
+Last Delay Std (s)       |            0.0822 |            0.1693 |
+Transmission Count Mean  |            2.6985 |            2.8039 |      2.7512
+Transmission Count Std   |            1.1103 |            1.5979 |
+=================================================================
+

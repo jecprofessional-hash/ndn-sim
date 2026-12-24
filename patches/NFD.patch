@@ -64,3 +64,24 @@ index 1ab78fe7..89626e02 100644
    if (firstPkt.has<lp::NonDiscoveryField>()) {
      ++nInNetInvalid;
      NFD_LOG_FACE_WARN("received NonDiscovery with Nack: DROP");
+diff --git a/daemon/fw/strategy.cpp b/daemon/fw/strategy.cpp
+index a0df5eb3..ad5fd9d7 100644
+--- a/daemon/fw/strategy.cpp
++++ b/daemon/fw/strategy.cpp
+@@ -264,7 +264,7 @@ Strategy::sendData(const Data& data, Face& egress, const shared_ptr<pit::Entry>&
+     data2.setTag(pitToken);
+     return m_forwarder.onOutgoingData(data2, egress);
+   }
+-  m_forwarder.onOutgoingData(data, egress);
++  bool wasSent = m_forwarder.onOutgoingData(data, egress);
+ 
+   if (pitEntry->getInRecords().empty()) { // if nothing left, "closing down" the entry
+     // set PIT expiry timer to now
+@@ -273,6 +273,7 @@ Strategy::sendData(const Data& data, Face& egress, const shared_ptr<pit::Entry>&
+     // mark PIT satisfied
+     pitEntry->isSatisfied = true;
+   }
++  return wasSent;
+ }
+ 
+ void

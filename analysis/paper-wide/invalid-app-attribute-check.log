@@ -1,0 +1,3 @@
+$ /home/pratick/ndnSIM/ns-3/build-opt/src/ndnSIM/examples/ns3.35-ndn-ndnadc-small-scale-optimized --scheme=CBR --cbrFrequency=200 --RngRun=1
+msg="Invalid attribute set (PayloadSize) on ns3::ndn::ConsumerCbr", +0.000000000s -1 file=../src/core/model/object-factory.cc, line=78
+terminate called without an active exception

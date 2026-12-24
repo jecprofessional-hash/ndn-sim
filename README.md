@@ -8,7 +8,8 @@ This repository contains the review materials for the ndnADC congestion-control 
 2. Read [the implementation overview](docs/ndnadc-implementation.md) for design context.
 3. Use [the beginner ndnSIM guide](docs/ndnSIM-from-zero-guide.md) for setup and learning exercises.
 4. Read the [equation effects analysis in PDF](docs/ndnadc-equation-effects-analysis.pdf) or [Markdown](docs/ndnadc-equation-effects-analysis.md) for observed controller and BANC behavior, with captured simulator output under [`analysis/raw/`](analysis/raw/README.md).
-5. Review [the captured build log](logs/ndnadc-build-log.txt) and run commands and sample output in the evidence map.
+5. Read the [paper-wide comparison report](docs/paper-wide-comparison.md) or [PDF](docs/paper-wide-comparison.pdf). The raw run output, CSV data, and runner are in [`analysis/paper-wide/`](analysis/paper-wide/) and [`analysis/run_paper_wide.py`](analysis/run_paper_wide.py). The comparison identifies where local outcomes differ from the paper and where paper-specific baselines are unavailable.
+6. Review [the captured build log](logs/ndnadc-build-log.txt) and run commands and sample output in the evidence map.
 
 ## Source patches
 
@@ -23,4 +24,4 @@ Check out those exact revisions (including the recorded NFD and ndn-cxx submodul
 
 ## Scope and evidence limits
 
-The evidence map explicitly distinguishes equation implementations, partial implementations, comparison-only formulas, and simulator-specific approximations. Captured run output proves that the included examples execute and emit the indicated values; one run does not establish statistical reproduction of the paper's reported results. The build log records the successful incremental build available when this bundle was prepared.
+The evidence map explicitly distinguishes equation implementations, partial implementations, comparison-only formulas, and simulator-specific approximations. The paper-wide comparison finds material differences from the paper's reported outcomes and lists unavailable paper-specific baselines. The generated source patches include the NFD return-value fix needed for the 40-node run; each patch was reverse-checked against the corresponding current working tree.

@@ -1,0 +1,10 @@
+$ /home/pratick/ndnSIM/ns-3/build-opt/src/ndnSIM/examples/ns3.35-ndn-ndnadc-multi-node-optimized --scheme=CBR --cbrFrequency=200 --RngRun=1
+================ MULTI-NODE EVALUATION RESULTS ================
+Scheme: CBR (40 nodes, 10s simulation duration, CBR=200.0000 pps, fading=nakagami)
+Consumer | Packets | Throughput(Mbps) | Full Delay (s) | Last Delay (s) | Tx Count Mean
+C1      |     312 |           0.3941 |         0.3162 |         0.3025 |        2.0513
+C2      |     293 |           0.4198 |         0.3963 |         0.0479 |        2.9693
+C3      |     129 |           0.2099 |         0.2288 |         0.1602 |        2.2016
+C4      |     294 |           0.3102 |         0.3952 |         0.2627 |        2.3333
+C5      |      72 |           0.0823 |         0.7664 |         0.1217 |        3.5417
+Total Average Throughput: 1.4163 Mbps
